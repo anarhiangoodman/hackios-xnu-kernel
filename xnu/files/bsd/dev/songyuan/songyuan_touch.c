@@ -2,6 +2,7 @@
  * Explicit opt-in only; see docs/songyuan-touch.md for the offline validation boundary. */
 #include <kern/clock.h>
 #include <kern/thread.h>
+#include <kern/sched_prim.h>
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
 #include <pexpert/pexpert.h>
@@ -715,6 +716,23 @@ sy_clocks_on(void)
 }
 
 struct sy_contact { bool down, seen; uint32_t x, y; };
+/* Level-low IRQ is GPIO158 in the live Android DT. The watchdog read
+ * retains a recovery path if firmware leaves the line high; active contacts
+ * keep the original rate so release reports are not skipped. */
+static bool
+sy_touch_read_due(bool asserted, bool contact, uint64_t now, uint64_t last, uint64_t watchdog)
+{
+	return asserted || contact || now - last >= watchdog;
+}
+static void
+sy_touch_poll_wait(uint32_t us, bool block)
+{
+	if (!block) { sleep_us(us); return; }
+	uint64_t deadline;clock_interval_to_deadline(us, NSEC_PER_USEC, &deadline);
+	assert_wait_deadline((event_t)&sy_stopping, THREAD_UNINT, deadline);
+	thread_block(THREAD_CONTINUE_NULL);
+}
+
 static void
 sy_touch_report(struct sy_contact ct[SY_FTS_MAX_TOUCHES], const uint8_t *rep)
 {
@@ -924,16 +942,27 @@ controller_start:
 	struct sy_contact ct[SY_FTS_MAX_TOUCHES] = { 0 };
 	uint8_t rep[SY_FTS_REPORT_LEN];
 	unsigned raw_logged = 0;
+	uint32_t irq_idle = 0;uint64_t last_report = 0, watchdog;
+	PE_parse_boot_argn("touch_irq_idle", &irq_idle, sizeof(irq_idle));
+	clock_interval_to_absolutetime_interval(250, NSEC_PER_MSEC, &watchdog);
 	while (!sy_stopping) {
+		if (irq_idle) {
+			bool contact = false;
+			for (unsigned i=0;i<SY_FTS_MAX_TOUCHES;i++) contact |= ct[i].down;
+			if (!sy_touch_read_due(!gpio_get(SY_PIN_INT),contact,mach_absolute_time(),last_report,watchdog)) {
+				sy_touch_poll_wait(poll_us,true);continue;
+			}
+			last_report = mach_absolute_time();
+		}
 		if (sy_fts_read(0x01, rep, sizeof(rep))) {
 			if (rep[0] == 0xa5 && (rep[1] >> 4) == 5) {
-				sleep_us(poll_us);
+				sy_touch_poll_wait(poll_us,irq_idle != 0);
 				continue;
 			}
 			uint32_t fmt = (rep[1] >> 4) & 0x0f;
 			uint32_t count = rep[1] & 0x0f;
 			if ((fmt != 0 && fmt != 2) || count > SY_FTS_MAX_TOUCHES) {
-				sleep_us(poll_us); continue;
+				sy_touch_poll_wait(poll_us,irq_idle != 0); continue;
 			}
 			if (count != 0 && count <= SY_FTS_MAX_TOUCHES && raw_logged++ < 6) {
 				say("songyuan: rep fmt=%u cnt=%u bytes=%02x %02x | %02x %02x %02x %02x %02x %02x\n",
@@ -941,7 +970,7 @@ controller_start:
 			}
 			sy_touch_report(ct, rep);
 		}
-		sleep_us(poll_us);
+		sy_touch_poll_wait(poll_us,irq_idle != 0);
 	}
 done:
 	if (!songyuan_touch_cleanup()) say("songyuan: touch cleanup held; loader must retain memory\n");
