@@ -30,8 +30,8 @@ static void apfs_fill_statfs(struct apfs_mount *am, struct vfsstatfs *sp);
 #define APFS_WPUSH_MAX    512           /* files written since the last commit */
 #define APFS_WDIRTY_MAX   4096          /* metadata blocks in one transaction */
 #define APFS_WCOMMIT_MS   1000
-#define APFS_WDRAIN_MS    2000          /* the longest a commit waits for data writes */
-#define APFS_WDRAIN_HELD_MS 20          /* then it lets the lock go while mappings are unsent */
+#define APFS_WDRAIN_MS    2000          /* fail after this long with no completed data I/O */
+#define APFS_WDRAIN_TOTAL_MS 30000     /* bounded fairness ceiling during sustained traffic */
 
 struct apfs_wmount {
 	struct apfs_wtx   *wm_wtx;
@@ -50,6 +50,8 @@ struct apfs_wmount {
 	}                  wm_map[APFS_WMAP_MAX];
 	uint32_t           wm_nmap;
 	uint32_t           wm_io;               /* data writes sent and not yet done */
+	uint64_t           wm_io_completed;     /* monotonic progress, not new submissions */
+	int                wm_io_error;         /* first data completion error, never hidden by a checkpoint */
 	uint32_t           wm_waiting;          /* threads in apfs_wio_drain */
 	uint64_t           wm_push[APFS_WPUSH_MAX];     /* object ids; under am_lock */
 	uint32_t           wm_npush;
@@ -201,38 +203,48 @@ apfs_wdata_dirty(struct apfs_mount *am)
 	return dirty;
 }
 
-/* A data write done: its count goes, then the cluster layer's own completion, if any. */
+/* Keep the previous completion and filesystem-private state separate from our filter. */
+struct apfs_wio_context {
+	struct apfs_wmount *wm;
+	void (*next)(buf_t, void *);
+	void *next_arg;
+};
+
 static void
 apfs_wio_done(buf_t bp, void *arg)
 {
-	void (*next)(buf_t, void *) = (void (*)(buf_t, void *))arg;
-	void *next_arg = buf_fsprivate(bp);
-	struct apfs_wmount *wm = APFS_VP_MOUNT(buf_vnode(bp))->am_w;
-
-	buf_setfsprivate(bp, NULL);
+	struct apfs_wio_context *ctx = arg;
+	struct apfs_wmount *wm = ctx->wm;
+	void (*next)(buf_t, void *) = ctx->next;
+	void *next_arg = ctx->next_arg;
+	int error = buf_error(bp);
+	if (!error && buf_resid(bp)) error = EIO;
 	lck_spin_lock(&wm->wm_spin);
-	if (--wm->wm_io == 0 && wm->wm_waiting) {
-		wakeup((caddr_t)&wm->wm_io);
-	}
+	assert(wm->wm_io > 0);
+	wm->wm_io--;
+	wm->wm_io_completed++;
+	if (error && !wm->wm_io_error) wm->wm_io_error = error;
+	if (wm->wm_waiting) wakeup((caddr_t)&wm->wm_io);
 	lck_spin_unlock(&wm->wm_spin);
-	if (next != NULL) {
-		next(bp, next_arg);
-	}
+	kfree_type(struct apfs_wio_context, ctx);
+	/* buf_fsprivate is untouched, including for the chained callback. */
+	if (next != NULL) next(bp, next_arg);
 }
 
 /*
  * vnop_strategy, a data write on its way to the device: what it covers of the mappings is
  * sent, and the write counts until it is done.
  */
-void
+int
 apfs_wio_start(struct apfs_mount *am, buf_t bp)
 {
 	struct apfs_wmount *wm = am->am_w;
 	uint64_t at = (uint64_t)buf_blkno(bp) * wm->wm_devblock;
 	uint64_t a0 = at >= wm->wm_base ? (at - wm->wm_base) / wm->wm_bs : 0;
 	uint64_t a1 = at >= wm->wm_base ? (at - wm->wm_base + buf_count(bp) + wm->wm_bs - 1) / wm->wm_bs : 0;
-	void (*next)(buf_t, void *) = NULL;
-	void *next_arg = NULL;
+	struct apfs_wio_context *ctx = kalloc_type(struct apfs_wio_context, Z_NOWAIT | Z_ZERO);
+	if (ctx == NULL) return ENOMEM;
+	ctx->wm = wm;
 
 	lck_spin_lock(&wm->wm_spin);
 	for (uint32_t i = 0; i < wm->wm_nmap;) {
@@ -253,71 +265,64 @@ apfs_wio_start(struct apfs_mount *am, buf_t bp)
 		wakeup((caddr_t)&wm->wm_io);
 	}
 	lck_spin_unlock(&wm->wm_spin);
-	buf_setfilter(bp, apfs_wio_done, NULL, &next, &next_arg);
-	buf_setfilter(bp, apfs_wio_done, (void *)next, NULL, NULL);
-	buf_setfsprivate(bp, next_arg);
+	buf_setfilter(bp, apfs_wio_done, ctx, &ctx->next, &ctx->next_arg);
+	return 0;
 }
 
 /*
  * Before a checkpoint, with the exclusive lock held: every data write mapped so far is sent and
- * done.  A mapping still unsent after APFS_WDRAIN_HELD_MS may wait for a vnop_blockmap, so the
- * lock is let go while it is waited for; sent writes finish without the lock.  Back with the
- * lock held, which it may have let go; returns how long it was let go (mach ticks).
+ * done. Every sleep releases the mount locks so producers and completions can advance.
+ * The stall deadline follows completed I/O only; submissions cannot hide a stuck device.
+ * Returns with the exclusive mount lock held and the time it was released (mach ticks).
  */
 static uint64_t
 apfs_wio_drain(struct apfs_mount *am, int *err_out)
 {
 	struct apfs_wmount *wm = am->am_w;
-	uint64_t deadline, held, free = 0, gone;
-
-	if (err_out != NULL) {
-		*err_out = 0;
-	}
+	uint64_t deadline, total_deadline, free = 0, gone, completed;
+	if (err_out != NULL) *err_out = 0;
 	clock_interval_to_deadline(APFS_WDRAIN_MS, NSEC_PER_MSEC, &deadline);
-	clock_interval_to_deadline(APFS_WDRAIN_HELD_MS, NSEC_PER_MSEC, &held);
+	clock_interval_to_deadline(APFS_WDRAIN_TOTAL_MS, NSEC_PER_MSEC, &total_deadline);
 	lck_spin_lock(&wm->wm_spin);
+	completed = wm->wm_io_completed;
 	wm->wm_waiting++;
 	while (wm->wm_nmap > 0 || wm->wm_io > 0) {
 		uint64_t now = mach_absolute_time();
-
-		if (now >= deadline) {
-			/* Keep wm_nmap intact and fail the commit so metadata never overtakes unsent writes. */
-			printf("apfs: commit: %u mappings and %u data writes still out after %u ms\n",
-			    wm->wm_nmap, wm->wm_io, APFS_WDRAIN_MS);
+		if (wm->wm_io_completed != completed) {
+			completed = wm->wm_io_completed;
+			clock_interval_to_deadline(APFS_WDRAIN_MS, NSEC_PER_MSEC, &deadline);
+		}
+		if (wm->wm_io_error || now >= deadline || now >= total_deadline) {
+			printf("apfs: drain: %u mappings, %u writes, completed %llu, error %d (%s)\n",
+			    wm->wm_nmap, wm->wm_io, completed, wm->wm_io_error,
+			    wm->wm_io_error ? "I/O error" : now >= total_deadline ? "traffic deadline" : "no I/O progress");
 			for (uint32_t i = 0; i < wm->wm_nmap && i < 4; i++) {
 				printf("apfs:   file %llu at byte %llu: %llu of %llu blocks (from %llu) unsent\n",
 				    wm->wm_map[i].id, wm->wm_map[i].off, wm->wm_map[i].left,
 				    wm->wm_map[i].end - wm->wm_map[i].addr, wm->wm_map[i].addr);
 			}
 			wm->wm_slow_drains++;
-			if (err_out != NULL) {
-				*err_out = ETIMEDOUT;
-			}
+			if (err_out != NULL) *err_out = wm->wm_io_error ? wm->wm_io_error : ETIMEDOUT;
 			break;
 		}
-		if (wm->wm_nmap == 0 || now < held) {
-			(void)lck_spin_sleep_deadline(&wm->wm_spin, LCK_SLEEP_DEFAULT, (event_t)&wm->wm_io,
-			    THREAD_UNINT, wm->wm_nmap > 0 ? held : deadline);
-			continue;
-		}
-		/*
-		 * Back to the lock only once every mapping is sent: taken again earlier (a write done
-		 * while one is unsent), it would be let go again, each time behind the other threads
-		 * waiting for it.
-		 */
+		/* No mount locks across an I/O wait, even when all mappings were already sent.
+		 * Reacquire before observing quiescence and publishing a checkpoint. */
 		lck_spin_unlock(&wm->wm_spin);
 		gone = mach_absolute_time();
 		apfs_unlock_exclusive(am);
 		lck_spin_lock(&wm->wm_spin);
-		while (wm->wm_nmap > 0 && mach_absolute_time() < deadline) {
+		/* Recheck under the event lock: completion before sleep must not lose a wakeup. */
+		if ((wm->wm_nmap || wm->wm_io) && !wm->wm_io_error && wm->wm_io_completed == completed) {
 			(void)lck_spin_sleep_deadline(&wm->wm_spin, LCK_SLEEP_DEFAULT, (event_t)&wm->wm_io,
-			    THREAD_UNINT, deadline);
+			    THREAD_UNINT, MIN(deadline, total_deadline));
 		}
 		lck_spin_unlock(&wm->wm_spin);
 		apfs_lock_exclusive(am);
 		free += mach_absolute_time() - gone;
 		lck_spin_lock(&wm->wm_spin);
 	}
+	/* An error remains a barrier failure even if the failing write was the last in flight. */
+	if (err_out != NULL && wm->wm_io_error) *err_out = wm->wm_io_error;
 	wm->wm_waiting--;
 	lck_spin_unlock(&wm->wm_spin);
 	return free;
@@ -701,7 +706,7 @@ static int
 sysctl_apfs_wstats SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
-	char line[512] = "no writable APFS volume";
+	char line[768] = "no writable APFS volume";
 
 	lck_mtx_lock(&apfs_pool_lock);
 	if (apfs_data_mount != NULL) {
@@ -713,7 +718,7 @@ sysctl_apfs_wstats SYSCTL_HANDLER_ARGS
 		    "%llu slow drains, %llu blocks free; commits by tick %llu, fsync %llu, IO_SYNC %llu, "
 		    "full/barrier fsync %llu, sync %llu, full transaction %llu, other %llu; waits for data writes "
 		    "%llu ms in all (%llu with the lock let go), longest %llu ms, longest with the lock held %llu ms; "
-		    "longest commit %llu ms",
+		    "longest commit %llu ms; data completions %llu, pending maps %u, pending I/O %u, data error %d",
 		    apfs_data_mount->am_vol.name,
 		    (unsigned long long)commits, (unsigned long long)blocks, (unsigned long long)apfs_ticks_ms(ticks),
 		    (unsigned long long)wm->wm_errors, (unsigned long long)wm->wm_slow_drains,
@@ -721,7 +726,7 @@ sysctl_apfs_wstats SYSCTL_HANDLER_ARGS
 		    wm->wm_why[APFS_WHY_TICK], wm->wm_why[APFS_WHY_FSYNC], wm->wm_why[APFS_WHY_IOSYNC],
 		    wm->wm_why[APFS_WHY_FULLFSYNC], wm->wm_why[APFS_WHY_SYNC], wm->wm_why[APFS_WHY_FULL],
 		    wm->wm_why[APFS_WHY_OTHER], apfs_ticks_ms(wm->wm_drain_ticks), apfs_ticks_ms(wm->wm_drain_free_ticks),
-		    apfs_ticks_ms(wm->wm_drain_max), apfs_ticks_ms(wm->wm_drain_held_max), apfs_ticks_ms(wm->wm_commit_max));
+		    apfs_ticks_ms(wm->wm_drain_max), apfs_ticks_ms(wm->wm_drain_held_max), apfs_ticks_ms(wm->wm_commit_max), wm->wm_io_completed, wm->wm_nmap, wm->wm_io, wm->wm_io_error);
 	}
 	lck_mtx_unlock(&apfs_pool_lock);
 	return SYSCTL_OUT(req, line, strlen(line) + 1);

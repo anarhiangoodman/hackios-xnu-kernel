@@ -320,7 +320,11 @@ apfs_vnop_strategy(struct vnop_strategy_args *ap)
 	struct apfs_mount *am = APFS_VP_MOUNT(buf_vnode(bp));
 
 	if (!(buf_flags(bp) & B_READ) && apfs_wtx_of(am) != NULL) {
-		apfs_wio_start(am, bp);
+		int error = apfs_wio_start(am, bp);
+		if (error) {
+			buf_seterror(bp, error);buf_setresid(bp, buf_count(bp));buf_biodone(bp);
+			return error;
+		}
 	}
 	return buf_strategy(am->am_devvp, ap);
 }
