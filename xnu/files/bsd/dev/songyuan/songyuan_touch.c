@@ -1,6 +1,5 @@
 /* songyuan SM8850 FocalTech SPI/GPI port, extracted from the restored pre-UniXNU HakiOS work.
  * Explicit opt-in only; see docs/songyuan-touch.md for the offline validation boundary. */
-#include <IOKit/IOLib.h>
 #include <kern/clock.h>
 #include <kern/thread.h>
 #include <libkern/libkern.h>
@@ -928,13 +927,13 @@ controller_start:
 	while (!sy_stopping) {
 		if (sy_fts_read(0x01, rep, sizeof(rep))) {
 			if (rep[0] == 0xa5 && (rep[1] >> 4) == 5) {
-				IOSleep((poll_us + 999) / 1000);
+				sleep_us(poll_us);
 				continue;
 			}
 			uint32_t fmt = (rep[1] >> 4) & 0x0f;
 			uint32_t count = rep[1] & 0x0f;
 			if ((fmt != 0 && fmt != 2) || count > SY_FTS_MAX_TOUCHES) {
-				IOSleep((poll_us + 999) / 1000); continue;
+				sleep_us(poll_us); continue;
 			}
 			if (count != 0 && count <= SY_FTS_MAX_TOUCHES && raw_logged++ < 6) {
 				say("songyuan: rep fmt=%u cnt=%u bytes=%02x %02x | %02x %02x %02x %02x %02x %02x\n",
@@ -942,7 +941,7 @@ controller_start:
 			}
 			sy_touch_report(ct, rep);
 		}
-		IOSleep((poll_us + 999) / 1000);
+		sleep_us(poll_us);
 	}
 done:
 	if (!songyuan_touch_cleanup()) say("songyuan: touch cleanup held; loader must retain memory\n");
