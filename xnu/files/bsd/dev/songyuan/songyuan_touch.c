@@ -23,6 +23,17 @@ extern kern_return_t thread_terminate(thread_t thread);
 
 static vm_offset_t tlmm, gcc, se, rsc, cmd_db;
 static bool sy_stopping, sy_gpi_owned;
+/* Diagnostic gate: stop the worker before the first hardware access beyond this phase. */
+static uint32_t sy_phase_limit, sy_trace_transfer, sy_gpio_mode;
+static bool sy_gpio_active;
+static bool sy_first_transfer = true;
+static bool
+sy_touch_phase(uint32_t phase, const char *name)
+{
+	annibale_tl("dtouch: phase %u %s\n", phase, name);
+	if (sy_phase_limit && phase == sy_phase_limit) return false;
+	return true;
+}
 static bool songyuan_touch_cleanup(void);
 bool songyuan_touch_return_safe(void);
 
@@ -418,12 +429,13 @@ sy_gpi_init(void)
 	}
 	bzero((void *)sy_dma, SY_DMA_SIZE);
 	sy_dma_sync(0, SY_DMA_SIZE);
-	wr(sy_gpi + SY_GPI_GPII + 0x88, 0x4f);
-	wr(sy_gpi + SY_GPI_GPII + 0xb8, 1);
-	wr(sy_gpi + SY_GPI_GPII + 0x98, 3);
-	wr(sy_gpi + SY_GPI_GPII + 0x9c, 1);
-	wr(sy_gpi + SY_GPI_GPII + 0x108, 1);
-	wr(sy_gpi + SY_GPI_GPII + 0x120, 0xf);
+	/* Polled channel/event state: do not route unhandled IRQs into the GIC. */
+	wr(sy_gpi + SY_GPI_GPII + 0x88, 0);
+	wr(sy_gpi + SY_GPI_GPII + 0xb8, 0);
+	wr(sy_gpi + SY_GPI_GPII + 0x98, 0);
+	wr(sy_gpi + SY_GPI_GPII + 0x9c, 0);
+	wr(sy_gpi + SY_GPI_GPII + 0x108, 0);
+	wr(sy_gpi + SY_GPI_GPII + 0x120, 0);
 	wr(sy_gpi + SY_GPI_GPII + 0x188, 0);
 	wr(sy_gpi + SY_GPI_GPII + 0x18c, 0);
 	wr(sy_gpi + SY_GPI_GPII + 0x400, 0);
@@ -473,6 +485,9 @@ static bool
 sy_gpi_spi(const uint8_t *tx, uint8_t *rx, uint32_t n)
 {
 	if (sy_stopping || sy_gpi_dead || n == 0 || n > 4096) return false;
+	bool trace = sy_trace_transfer && sy_first_transfer;
+	sy_first_transfer = false;
+	if (trace) { say("first SPI: DMA buffer prepare\n"); sleep_ms(300); }
 	uint8_t *txb = (uint8_t *)(sy_dma + SY_TXB_OFF);
 	uint8_t *rxb = (uint8_t *)(sy_dma + SY_RXB_OFF);
 	if (tx) memcpy(txb, tx, n); else memset(txb, 0xff, n);
@@ -484,9 +499,12 @@ sy_gpi_spi(const uint8_t *tx, uint8_t *rx, uint32_t n)
 	sy_tre(0, 3u, 0, n, 0x00200801u);
 	sy_tre(0, (uint32_t)sy_dma_pa + SY_TXB_OFF, hi, n, 0x00100200u);
 	__asm__ volatile("dsb sy" ::: "memory");
+	if (trace) { say("first SPI: RX doorbell\n"); sleep_ms(300); }
 	wr(sy_gpi + SY_GPI_CHDB(1), (uint32_t)sy_dma_pa + SY_RING_OFF(1) + 16 * sy_wp[1]);
+	if (trace) { say("first SPI: TX doorbell\n"); sleep_ms(300); }
 	wr(sy_gpi + SY_GPI_CHDB(0), (uint32_t)sy_dma_pa + SY_RING_OFF(0) + 16 * sy_wp[0]);
 
+	if (trace) { say("first SPI: event poll\n"); sleep_ms(300); }
 	unsigned seen = 0;
 	for (unsigned us = 0; us < 50000; us++) {
 		uint32_t hw = rd(sy_gpi + SY_GPI_EV + 0x10);
@@ -514,7 +532,8 @@ sy_gpi_spi(const uint8_t *tx, uint8_t *rx, uint32_t n)
 		}
 		sleep_us(1);
 	}
-	if (!sy_stopping && !sy_gpi_init()) sy_gpi_dead = true;
+	if (trace) say("first SPI: transfer failed; retaining DMA until cleanup\n");
+	sy_gpi_dead = true; /* caller exits; never reset a possibly active DMA transfer in place */
 	return false;
 }
 
@@ -549,6 +568,33 @@ sy_gpi_spi(const uint8_t *tx, uint8_t *rx, uint32_t n)
 #define SY_FTS_MAX_TOUCHES      10
 #define SY_FTS_REPORT_LEN       (4 + 8 * SY_FTS_MAX_TOUCHES)
 
+/* Diagnostic transport adapted from the restored HakiOS software SPI fallback.
+ * Mode 0, MSB first; no GPI, SMMU or DMA is enabled by this path. */
+static bool
+sy_gpio_spi(const uint8_t *tx, uint8_t *rx, uint32_t length)
+{
+	if (sy_stopping || !sy_gpio_active || length == 0 || length > 4096) return false;
+	gpio_set(SY_PIN_CS, false); (void)gpio_get(SY_PIN_CS); sleep_us(1);
+	for (uint32_t i = 0; i < length; i++) {
+		uint8_t out = tx ? tx[i] : 0xff, in = 0;
+		for (int bit = 7; bit >= 0; bit--) {
+			gpio_set(SY_PIN_MOSI, (out >> bit) & 1); (void)gpio_get(SY_PIN_MISO); sleep_us(1);
+			gpio_set(SY_PIN_CLK, true); (void)gpio_get(SY_PIN_CLK); sleep_us(1);
+			in = (uint8_t)((in << 1) | gpio_get(SY_PIN_MISO));
+			gpio_set(SY_PIN_CLK, false);
+		}
+		if (rx) rx[i] = in;
+	}
+	sleep_us(1); gpio_set(SY_PIN_CS, true); (void)gpio_get(SY_PIN_CS);
+	return true;
+}
+
+static bool
+sy_spi_transfer(const uint8_t *tx, uint8_t *rx, uint32_t length)
+{
+	return sy_gpio_mode ? sy_gpio_spi(tx, rx, length) : sy_gpi_spi(tx, rx, length);
+}
+
 static uint16_t
 sy_fts_crc(const uint8_t *data, uint32_t len)
 {
@@ -582,7 +628,7 @@ sy_fts_write(uint8_t cmd, const uint8_t *data, uint32_t len)
 		if (len > 0 && data != NULL) {
 			memcpy(wtx + 10, data, len);
 		}
-		if (!sy_gpi_spi(wtx, wrx, total)) {
+		if (!sy_spi_transfer(wtx, wrx, total)) {
 			continue;
 		}
 		if ((wrx[3] & 0xa0) == 0) {
@@ -610,7 +656,7 @@ sy_fts_read(uint8_t addr, uint8_t *out, uint32_t len)
 		tx[1] = addr;
 		tx[2] = (uint8_t)(len >> 8);
 		tx[3] = (uint8_t)len;
-		bool xok = sy_gpi_spi(tx, rx, total);
+		bool xok = sy_spi_transfer(tx, rx, total);
 		static unsigned dbg_n;
 		if (dbg_n++ < 6) {
 			say("songyuan: fts_read(%#x,%u) xok=%d rx=%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
@@ -720,6 +766,7 @@ songyuan_touch_thread(__unused void *arg, __unused wait_result_t wres)
 	PE_parse_boot_argn("touch_poll_us", &poll_us, sizeof(poll_us));
 	if (poll_us < 1000 || poll_us > 20000) poll_us = 4000;
 
+	if (!sy_touch_phase(1, "mapping")) goto done;
 	tlmm = ml_io_map(TLMM_PHYS, TLMM_SIZE);
 	gcc = ml_io_map(GCC_PHYS, SY_GCC_SIZE);
 	se = ml_io_map(SY_SE_PHYS, SE_SIZE);
@@ -729,24 +776,29 @@ songyuan_touch_thread(__unused void *arg, __unused wait_result_t wres)
 		say("songyuan: could not map registers\n");
 		goto done;
 	}
+	if (!sy_touch_phase(2, "RPMh ID read")) goto done;
 	uint32_t id = rd(rsc);
 	if ((id >> 16 & 0xff) >= 3) {
 		tcs_reg.wait = 0x20; tcs_reg.control = 0x24; tcs_reg.status = 0x28;
 		tcs_reg.cmd_enable = 0x2c; tcs_reg.msgid = 0x34; tcs_reg.addr = 0x38;
 		tcs_reg.data = 0x3c; tcs_reg.cmd_size = 24;
 	}
+	if (!sy_touch_phase(3, "regulator vote")) goto done;
 	if (rpmh_address("L4I_E0")) {
 		ldo_on("L4I_E0", 1800);
 	} else if (rpmh_address("ldoi4")) {
 		ldo_on("ldoi4", 1800);
 	}
+	if (!sy_touch_phase(4, "AVDD GPIO")) goto done;
 	gpio_set(SY_PIN_AVDD, true);
 	sy_gpio_cfg(SY_PIN_AVDD, 0, PULL_NONE, 2, true);
 	sleep_ms(10);
 
+	if (!sy_touch_phase(5, "clock vote")) goto done;
 	if (!sy_clocks_on()) {
 		goto done;
 	}
+	if (!sy_touch_phase(6, "SPI pins and SE read")) goto done;
 	sy_gpio_cfg(SY_PIN_MISO, 1, PULL_DOWN, 4, false);
 	sy_gpio_cfg(SY_PIN_MOSI, 1, PULL_NONE, 4, false);
 	sy_gpio_cfg(SY_PIN_CLK,  1, PULL_NONE, 4, false);
@@ -755,10 +807,20 @@ songyuan_touch_thread(__unused void *arg, __unused wait_result_t wres)
 	gpio_set(SY_PIN_RESET, true);
 	sy_gpio_cfg(SY_PIN_RESET, 0, PULL_NONE, 2, true);
 
+	if (sy_gpio_mode) {
+		gpio_set(SY_PIN_CS, true); sy_gpio_cfg(SY_PIN_CS, 0, PULL_UP, 6, true);
+		gpio_set(SY_PIN_CLK, false); sy_gpio_cfg(SY_PIN_CLK, 0, PULL_NONE, 6, true);
+		gpio_set(SY_PIN_MOSI, true); sy_gpio_cfg(SY_PIN_MOSI, 0, PULL_NONE, 6, true);
+		sy_gpio_cfg(SY_PIN_MISO, 0, PULL_DOWN, 2, false);
+		sy_gpio_active = true;
+		say("software SPI mode 0: no GPI or SMMU DMA\n");
+		goto controller_start;
+	}
 	if ((rd(GENI_FW_REVISION_RO) >> 8 & 0xff) != 1) {
 		say("songyuan: SE fw %#x is not SPI\n", rd(GENI_FW_REVISION_RO));
 		goto done;
 	}
+	if (!sy_touch_phase(7, "SE programming")) goto done;
 	wr(SE_GSI_EVENT_EN, 0);
 	wr(GENI_M_IRQ_CLEAR, 0xffffffffu);
 	wr(GENI_S_IRQ_CLEAR, 0xffffffffu);
@@ -774,32 +836,41 @@ songyuan_touch_thread(__unused void *arg, __unused wait_result_t wres)
 	wr(GENI_DMA_MODE_EN, 1);
 	wr(SE_GSI_EVENT_EN, rd(SE_GSI_EVENT_EN) | 0xfu);
 
+	if (!sy_touch_phase(8, "GPI and SMMU")) goto done;
 	sy_smmu = ml_io_map(SY_APPS_SMMU_PHYS, 0x1000);
 	sy_gpi = ml_io_map(SY_GPI_PA, 0x4000);
 	if (!sy_smmu || !sy_gpi) {
 		say("songyuan: SMMU/GPI map failed\n"); goto done;
 	}
+	if (!sy_touch_phase(11, "GPI state read")) goto done;
 	if (sy_gstate(SY_GPI_CH(0)) || sy_gstate(SY_GPI_CH(1)) || sy_gstate(SY_GPI_EV)) {
 		say("songyuan: GPI is not unallocated; refusing ownership\n"); goto done;
 	}
+	if (!sy_touch_phase(12, "SMMU stream configuration")) goto done;
 	if (!sy_smmu_setup()) {
 		say("songyuan: SMMU/GPI map failed\n");
 		goto done;
 	}
+	if (!sy_touch_phase(13, "DMA allocation")) goto done;
 	if (kmem_alloc_contig(kernel_map, &sy_dma, SY_DMA_SIZE, PAGE_MASK, 0, 0,
 	    KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
 		say("songyuan: DMA alloc failed\n");
 		goto done;
 	}
 	sy_dma_pa = kvtophys(sy_dma);
+	if (!sy_touch_phase(14, "GPI ring initialization")) goto done;
 	sy_gpi_owned = true;
 	if (!sy_dma_pa || !sy_gpi_init()) {
 		say("songyuan: GPI init failed (dma_pa=%#llx)\n", sy_dma_pa);
 		goto done;
 	}
 	say("songyuan: GPI DMA ready (pa=%#llx, sel=%u)\n", sy_dma_pa, se_clock_select);
+controller_start:
+	if (!sy_touch_phase(9, "controller identify and PRAM")) goto done;
+	if (sy_trace_transfer) { say("first SPI: diagnostic start pause\n"); sleep_ms(5000); }
 	uint8_t idh = 0, idl = 0, fw = 0;
 	if (!(sy_fts_read(0xa3, &idh, 1) && sy_fts_read(0x9f, &idl, 1) && idh == 0x58 && idl == 0x83)) {
+		if (sy_gpi_dead) goto done;
 		uint64_t fw_len = 0;
 		const uint8_t *fw_buf = annibale_image_file("fw", "focaltech_ts_fw_songyuan.bin", &fw_len, NULL);
 		say("songyuan: chip not in FW mode (id=%02x%02x), loading PRAM fw (%llu bytes)\n", idh, idl, fw_len);
@@ -848,6 +919,7 @@ songyuan_touch_thread(__unused void *arg, __unused wait_result_t wres)
 		goto done;
 	}
 
+	if (!sy_touch_phase(10, "report polling")) goto done;
 	struct sy_contact ct[SY_FTS_MAX_TOUCHES] = { 0 };
 	uint8_t rep[SY_FTS_REPORT_LEN];
 	unsigned raw_logged = 0;
@@ -881,6 +953,10 @@ songyuan_touch_cleanup(void)
 {
 	sy_stopping = true;
 	__asm__ volatile("dsb sy" ::: "memory");
+	if (sy_gpio_active) {
+		gpio_set(SY_PIN_CLK, false); gpio_set(SY_PIN_CS, true);
+		(void)gpio_get(SY_PIN_CS); sy_gpio_active = false;
+	}
 	if (sy_gpi_owned) {
 		/* Stop channel execution before disabling SE completions/event-ring service. */
 		for (unsigned k = 0; k < 2; k++) {
@@ -919,6 +995,9 @@ songyuan_touch_return_safe(void)
 void songyuan_touch_init(void)
 {
 	uint32_t enabled = 0; thread_t thread;
+	PE_parse_boot_argn("touch_gpio", &sy_gpio_mode, sizeof(sy_gpio_mode));
+	PE_parse_boot_argn("touch_trace", &sy_trace_transfer, sizeof(sy_trace_transfer));
+	PE_parse_boot_argn("touch_phase", &sy_phase_limit, sizeof(sy_phase_limit));
 	if (PE_parse_boot_argn("songyuantouch", &enabled, sizeof(enabled)) && enabled &&
 	    kernel_thread_start(songyuan_touch_thread, NULL, &thread) == KERN_SUCCESS)
 		thread_deallocate(thread);
