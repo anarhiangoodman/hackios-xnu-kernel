@@ -206,6 +206,7 @@ apfs_wdata_dirty(struct apfs_mount *am)
 /* Keep the previous completion and filesystem-private state separate from our filter. */
 struct apfs_wio_context {
 	struct apfs_wmount *wm;
+	bool mapped;
 	void (*next)(buf_t, void *);
 	void *next_arg;
 };
@@ -219,6 +220,10 @@ apfs_wio_done(buf_t bp, void *arg)
 	void *next_arg = ctx->next_arg;
 	int error = buf_error(bp);
 	if (!error && buf_resid(bp)) error = EIO;
+	if (ctx->mapped) {
+		buf_setdataptr(bp, 0);
+		buf_unmap(bp);
+	}
 	lck_spin_lock(&wm->wm_spin);
 	assert(wm->wm_io > 0);
 	wm->wm_io--;
@@ -245,6 +250,19 @@ apfs_wio_start(struct apfs_mount *am, buf_t bp)
 	struct apfs_wio_context *ctx = kalloc_type(struct apfs_wio_context, Z_NOWAIT | Z_ZERO);
 	if (ctx == NULL) return ENOMEM;
 	ctx->wm = wm;
+	/* Prepare the UPL before admission to the drain barrier. buf_map may
+	 * wait on another VM operation which itself needs the mount lock. */
+	if (buf_dataptr(bp) == 0) {
+		caddr_t data = NULL;
+		int error = buf_map(bp, &data);
+		if (error || data == NULL) {
+			if (!error) buf_unmap(bp);
+			kfree_type(struct apfs_wio_context, ctx);
+			return error ? error : ENOMEM;
+		}
+		buf_setdataptr(bp, (uintptr_t)data);
+		ctx->mapped = true;
+	}
 
 	lck_spin_lock(&wm->wm_spin);
 	for (uint32_t i = 0; i < wm->wm_nmap;) {
