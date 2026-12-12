@@ -24,7 +24,8 @@ extern kern_return_t thread_terminate(thread_t thread);
 static vm_offset_t tlmm, gcc, se, rsc, cmd_db;
 static bool sy_stopping, sy_gpi_owned;
 /* Diagnostic gate: stop the worker before the first hardware access beyond this phase. */
-static uint32_t sy_phase_limit, sy_trace_transfer, sy_gpio_mode;
+static uint32_t sy_phase_limit, sy_trace_transfer;
+static uint32_t sy_gpio_mode = 1; /* verified fallback; GPI TX DMA is still an explicit experiment */
 static bool sy_gpio_active;
 static bool sy_first_transfer = true;
 static bool
