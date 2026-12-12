@@ -13,7 +13,9 @@
  * The status byte lives at offset 0x28 of the 0xA8-byte SMCParamStruct this
  * protocol uses; 0x84 is kSMCKeyNotFound. Method selectors follow AppleSMCFamily's
  * user client: 0 is the open handshake, 1 is close, 2 is the struct call that
- * carries every key op (read, write, index, info -- all answered "not found").
+ * carries every key op. Index enumeration ends with 0xb8: on 23G90
+ * SMCGetKeyFromIndex maps this to -4, the Powerlog enumeration terminator.
+ * Returning 0x84 there maps to -3 and leaves the caller enumerating forever.
  */
 
 #include <IOKit/IOService.h>
@@ -25,6 +27,14 @@
 #define ANN_SMC_STRUCT_SIZE  0xA8
 #define ANN_SMC_STATUS_OFF   0x28
 #define ANN_SMC_KEY_NOTFOUND 0x84
+#define ANN_SMC_INDEX_END    0xB8
+#define ANN_SMC_COMMAND_OFF 0x2A
+
+static uint8_t
+ann_smc_empty_status(uint8_t command)
+{
+	return command == 8 ? ANN_SMC_INDEX_END : ANN_SMC_KEY_NOTFOUND;
+}
 
 class AppleSMCUserClient : public IOUserClient
 {
@@ -52,7 +62,8 @@ AppleSMCUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments 
 			return kIOReturnBadArgument;
 		}
 		memcpy(args->structureOutput, args->structureInput, ANN_SMC_STRUCT_SIZE);
-		((uint8_t *)args->structureOutput)[ANN_SMC_STATUS_OFF] = ANN_SMC_KEY_NOTFOUND;
+		((uint8_t *)args->structureOutput)[ANN_SMC_STATUS_OFF] =
+		    ann_smc_empty_status(((const uint8_t *)args->structureInput)[ANN_SMC_COMMAND_OFF]);
 		args->structureOutputSize = ANN_SMC_STRUCT_SIZE;
 		return kIOReturnSuccess;
 	default:
