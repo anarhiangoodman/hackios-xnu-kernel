@@ -171,20 +171,72 @@ apfs_wmap_reserve(struct apfs_mount *am)
 	return 0;
 }
 
+/* BLOCKMAP can query an overlapping range again after cluster trims its buffer.
+ * Outstanding coverage is a set of physical intervals, not a count of queries. */
 int
 apfs_wmap_add(struct apfs_mount *am, uint64_t addr, uint64_t blocks, uint64_t id, uint64_t off)
 {
 	struct apfs_wmount *wm = am->am_w;
+	uint64_t end = addr + blocks;
 	lck_spin_lock(&wm->wm_spin);
+	for (uint32_t i = 0; i < wm->wm_nmap;) {
+		if (wm->wm_map[i].id == id && addr < wm->wm_map[i].end && end > wm->wm_map[i].addr) {
+			addr = MIN(addr, wm->wm_map[i].addr);
+			end = MAX(end, wm->wm_map[i].end);
+			off = MIN(off, wm->wm_map[i].off);
+			wm->wm_map[i] = wm->wm_map[--wm->wm_nmap];
+			i = 0;
+		} else i++;
+	}
 	if (wm->wm_nmap >= APFS_WMAP_MAX) { lck_spin_unlock(&wm->wm_spin); return EBUSY; }
 	wm->wm_map[wm->wm_nmap].addr = addr;
-	wm->wm_map[wm->wm_nmap].end = addr + blocks;
-	wm->wm_map[wm->wm_nmap].left = blocks;
+	wm->wm_map[wm->wm_nmap].end = end;
+	wm->wm_map[wm->wm_nmap].left = end - addr;
 	wm->wm_map[wm->wm_nmap].id = id;
 	wm->wm_map[wm->wm_nmap].off = off;
 	wm->wm_nmap++;
 	wm->wm_data_dirty = true;
 	lck_spin_unlock(&wm->wm_spin);
+	return 0;
+}
+
+/* With wm_spin held. Subtract actual strategy coverage once; repeated partial
+ * I/O must not consume a different, still-unsent part of an interval. */
+static int
+apfs_wmap_sent(struct apfs_wmount *wm, uint64_t a0, uint64_t a1)
+{
+	uint32_t splits = 0, removed = 0;
+	for (uint32_t i = 0; i < wm->wm_nmap; i++) {
+		uint64_t lo = MAX(a0, wm->wm_map[i].addr), hi = MIN(a1, wm->wm_map[i].end);
+		if (lo >= hi) continue;
+		if (lo == wm->wm_map[i].addr && hi == wm->wm_map[i].end) removed++;
+		else if (lo > wm->wm_map[i].addr && hi < wm->wm_map[i].end) splits++;
+	}
+	if (wm->wm_nmap + splits > APFS_WMAP_MAX + removed) return EBUSY;
+	/* Remove fully covered ranges first to make room for splits. */
+	for (uint32_t i = 0; i < wm->wm_nmap;) {
+		if (a0 <= wm->wm_map[i].addr && a1 >= wm->wm_map[i].end) {
+			wm->wm_map[i] = wm->wm_map[--wm->wm_nmap];
+		} else i++;
+	}
+	uint32_t n = wm->wm_nmap;
+	for (uint32_t i = 0; i < n; i++) {
+		uint64_t lo = MAX(a0, wm->wm_map[i].addr), hi = MIN(a1, wm->wm_map[i].end);
+		if (lo >= hi) continue;
+		if (lo > wm->wm_map[i].addr && hi < wm->wm_map[i].end) {
+			uint32_t j = wm->wm_nmap++;
+			wm->wm_map[j] = wm->wm_map[i];
+			wm->wm_map[j].addr = hi;
+			wm->wm_map[j].off += (hi - wm->wm_map[i].addr) * wm->wm_bs;
+			wm->wm_map[j].left = wm->wm_map[j].end - hi;
+			wm->wm_map[i].end = lo;
+		} else if (lo == wm->wm_map[i].addr) {
+			wm->wm_map[i].off += (hi - lo) * wm->wm_bs;
+			wm->wm_map[i].addr = hi;
+		} else wm->wm_map[i].end = lo;
+		wm->wm_map[i].left = wm->wm_map[i].end - wm->wm_map[i].addr;
+	}
+	wakeup((caddr_t)&wm->wm_nmap);
 	return 0;
 }
 
@@ -247,18 +299,12 @@ apfs_wio_start(struct apfs_mount *am, buf_t bp)
 	ctx->wm = wm;
 
 	lck_spin_lock(&wm->wm_spin);
-	for (uint32_t i = 0; i < wm->wm_nmap;) {
-		uint64_t lo = MAX(a0, wm->wm_map[i].addr), hi = MIN(a1, wm->wm_map[i].end);
-
-		if (lo < hi) {
-			wm->wm_map[i].left -= MIN(wm->wm_map[i].left, hi - lo);
-		}
-		if (wm->wm_map[i].left == 0) {
-			wm->wm_map[i] = wm->wm_map[--wm->wm_nmap];
-			wakeup((caddr_t)&wm->wm_nmap);
-			continue;
-		}
-		i++;
+	int error = apfs_wmap_sent(wm, a0, a1);
+	if (error) {
+		if (!wm->wm_io_error) wm->wm_io_error = error;
+		lck_spin_unlock(&wm->wm_spin);
+		kfree_type(struct apfs_wio_context, ctx);
+		return error;
 	}
 	wm->wm_io++;
 	if (wm->wm_nmap == 0 && wm->wm_waiting) {
