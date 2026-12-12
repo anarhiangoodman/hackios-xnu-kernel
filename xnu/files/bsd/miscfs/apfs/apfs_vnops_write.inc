@@ -320,6 +320,17 @@ apfs_vnop_strategy(struct vnop_strategy_args *ap)
 	struct apfs_mount *am = APFS_VP_MOUNT(buf_vnode(bp));
 
 	if (!(buf_flags(bp) & B_READ) && apfs_wtx_of(am) != NULL) {
+		/* buf_strategy recurses through cluster_bp for a non-cluster UPL
+		 * wrapper. Count only its mapped child: the wrapper cannot complete
+		 * until that child's BLOCKMAP runs, and counting it here deadlocks
+		 * drain while the mount lock excludes that very BLOCKMAP. */
+		if (!(buf_flags(bp) & B_CLUSTER)) {
+			if (buf_upl(bp) != NULL) return buf_strategy(am->am_devvp, ap);
+			/* Writable regular files use cluster I/O; reject an untracked raw
+			 * data path rather than publish a checkpoint before its mapping. */
+			buf_seterror(bp, ENOTSUP);buf_setresid(bp, buf_count(bp));buf_biodone(bp);
+			return ENOTSUP;
+		}
 		int error = apfs_wio_start(am, bp);
 		if (error) {
 			buf_seterror(bp, error);buf_setresid(bp, buf_count(bp));buf_biodone(bp);
