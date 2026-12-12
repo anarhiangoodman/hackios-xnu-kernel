@@ -134,11 +134,14 @@ static efi_status root_read(efi_block_io *bio,uint64_t off,uint64_t len,uint8_t 
 static void root_windows(void)
 {
     static uint8_t manifest[4096] __attribute__((aligned(4096)));
-    struct sr_window w[2];efi_block_io *bio=find_partition_named((const char16 *)L"unixnu",7);
+    struct sr_window w[2];
+    efi_block_io *bio=find_partition_named((const char16 *)L"darwin",7);
+    int split_layout=bio!=NULL;
+    if(!bio) bio=find_partition_named((const char16 *)L"unixnu",7);
     if(!bio) { print("songyuan: unixnu not found\n");return; }
     uint64_t bs=bio->media->block_size;
     if(!bs || bs>4096 || (bs&(bs-1)) || bio->media->last_block==~0ULL ||
-       bio->media->last_block+1>~0ULL/bs || (bio->media->last_block+1)*bs!=34359738368ULL ||
+       bio->media->last_block+1>~0ULL/bs || (bio->media->last_block+1)*bs!=(split_layout?17179869184ULL:34359738368ULL) ||
        block_shared.parts>BLOCK_MAX_PARTS-3) return;
     if(EFI_ERROR(root_read(bio,0,4096,manifest)) || !sr_parse(manifest,(bio->media->last_block+1)*bs,w)) {
         print("songyuan: invalid SHNGROOT v2; root windows not published\n");return;
@@ -154,6 +157,23 @@ static void root_windows(void)
         bp->block_size=512;bp->blocks=w[i].size/512;bp->unit=0xffff;bp->lun=0xff;
         block_bios[n]=bio;block_window[n]=1;block_window_offset[n]=w[i].offset;
         print("songyuan: %s read-only offset %d bytes %d\n",bp->name,w[i].offset,w[i].size);
+    }
+    if (split_layout) {
+        efi_block_io *data=find_partition_named((const char16 *)L"darwin_var",11);
+        if (!data || data->media->block_size!=4096 || data->media->last_block!=8388607ULL ||
+            data->media->read_only || EFI_ERROR(root_read(data,0,4096,manifest)) ||
+            memcmp(manifest+32,"NXSB",4) || sr_u64(manifest+40)!=8388608ULL || sr_u32(manifest+36)!=4096) {
+            print("songyuan: separate Data missing or invalid; writes disabled\n");return;
+        }
+        for (unsigned n=0;n<block_shared.parts;n++) {
+            struct loader_block_part *bp=&block_shared.part[n];
+            if (!memcmp(bp->name,"darwin_var",11) && bp->block_size==4096 && bp->blocks==8388608ULL && block_bios[n]==data) {
+                block_window[n]=2;block_window_offset[n]=0;
+                block_shared.write_part_plus_one=n+1;block_shared.write_first=0;
+                print("songyuan: separate 32 GiB Data partition verified\n");return;
+            }
+        }
+        return;
     }
     /* Fixed Data window, independent of and beyond the original SHNGROOT image. */
     if (root_image_bytes<=17179869184ULL && !EFI_ERROR(root_read(bio,17179869184ULL,4096,manifest)) &&
@@ -704,8 +724,9 @@ block_poll(void)
 			s = 0x800000000000000FULL;      /* EFI_ACCESS_DENIED */
 			bytes = 0;
 		} else if (op == BLOCK_OP_WRITE) {
-			if (bio == NULL || block_window[part] != 2 || block_window_offset[part] != 17179869184ULL ||
-                block_shared.part[part].block_size != 4096 || block_shared.part[part].blocks != 4194304ULL) {
+			if (bio == NULL || block_window[part] != 2 || block_shared.part[part].block_size != 4096 ||
+                !((block_window_offset[part]==17179869184ULL && block_shared.part[part].blocks==4194304ULL) ||
+                  (block_window_offset[part]==0 && block_shared.part[part].blocks==8388608ULL))) {
 				if (block_writes_refused++ < 8) {
 					print("ufs: a write of %d blocks from %d of %s: REFUSED\n", count, lba,
 					    block_shared.part[part].name);

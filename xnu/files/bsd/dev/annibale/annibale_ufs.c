@@ -197,7 +197,7 @@ ufs_request(uint32_t op, uint32_t part, uint64_t lba, uint64_t count, uint8_t *d
     if (op != BLOCK_OP_READ && persistent_data != 1) return EROFS;
     if (op != BLOCK_OP_READ && (op != BLOCK_OP_WRITE ||
         (int)part != ufs_darwin_var_part || ufs_page->write_part_plus_one != part+1 ||
-        (ufs_page->part[part].blocks != 4194304ULL || ufs_page->part[part].block_size != 4096))) return EROFS;
+        ((ufs_page->part[part].blocks != 4194304ULL && ufs_page->part[part].blocks != 8388608ULL) || ufs_page->part[part].block_size != 4096))) return EROFS;
 #endif
 	if (ufs_dead) {
 		return EIO;
