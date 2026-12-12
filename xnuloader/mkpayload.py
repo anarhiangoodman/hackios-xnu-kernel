@@ -46,7 +46,7 @@ ap.add_argument('--cmdline', default='')
 ap.add_argument('--wifi-mac-file', type=Path, help='local factory address for the wifi_mac boot argument')
 ap.add_argument('--physbase', default='', help='hex: force XNU physical base (testing)')
 ap.add_argument('--memsize', default='', help="hex: the largest memory window, for a kernel whose bootstrap page tables cover it (default 6 GB)")
-ap.add_argument('--identity', default='', choices=('', 'd22', 'v57'),
+ap.add_argument('--identity', default='', choices=('', 'd22', 'v57', 'v54'),
                 help='the iPhone the device tree names: d22 (iPhone X, the default, iOS 16.5) or v57 (iPhone 17, iOS 26)')
 ap.add_argument('--usb', action='store_true', help='make the loader stay resident and take commands over USB')
 ap.add_argument('--rdres', default='', help='hex size of a root image already placed at the resident address (QEMU)')

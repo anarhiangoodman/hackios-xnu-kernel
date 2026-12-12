@@ -814,7 +814,9 @@ loader_return(void)
 		loader_panic_sync_ufs("loader_return", 1);
 	}
 
+#ifndef SONGYUAN_PORT
 	adreno8_return_quiesce();       /* the GMU back in reset and its translation off without parking */
+#endif
 	/*
 	 * The camera and iris return paths reclaim the shared apps SMMU with lockless MMIO, assuming
 	 * the other CPUs stopped. psci_smp_stop_others() leaves a core running on stop-timeout, so
@@ -826,19 +828,40 @@ loader_return(void)
 #else
 	bool cpus_stopped = true;
 #endif
+	bool touch_quiesced = true;
+	bool gpu_quiesced = true;
+#ifdef SONGYUAN_PORT
+	extern bool songyuan_gpu_return_safe(void);
+	extern bool songyuan_touch_return_safe(void);
+	(void)ml_set_interrupts_enabled(FALSE);
+	touch_quiesced = cpus_stopped && songyuan_touch_return_safe();
+	gpu_quiesced = cpus_stopped && songyuan_gpu_return_safe();
+#endif
 	bool ufs_quiesced = cpus_stopped && annibale_ufs_quiesce();
-	bool iris_quiesced = cpus_stopped && annibale_iris_return_quiesce();
-	bool cam_quiesced = cpus_stopped && annibale_camera_return_quiesce();
-	bool modem_quiesced = annibale_modem_return_quiesce();
+	bool iris_quiesced = cpus_stopped;
+#ifndef SONGYUAN_PORT
+    iris_quiesced = cpus_stopped && annibale_iris_return_quiesce();
+#endif
+	bool cam_quiesced = cpus_stopped;
+#ifndef SONGYUAN_PORT
+    cam_quiesced = cpus_stopped && annibale_camera_return_quiesce();
+#endif
+	bool modem_quiesced = true;
+#ifndef SONGYUAN_PORT
+    modem_quiesced = annibale_modem_return_quiesce();
+#endif
 #if defined(GENERIC_GIC_V3_IRQ)
 	bool its_quiesced = gic_v3_its_queue_close();
 #else
 	bool its_quiesced = true;
 #endif
+#ifndef SONGYUAN_PORT
 	annibale_wifi_quiesce();         /* the Wi-Fi DSP, if it still runs (a panic), is not left to itself */
 	annibale_haptic_quiesce();      /* or the PMIC's haptics block of the other phone, if it was configured */
 	annibale_torch_quiesce();       /* or the other phone's, lit on its PMIC's flash module */
+#endif
 	bool display_quiesced = cpus_stopped;
+#ifndef SONGYUAN_PORT
 	if (cpus_stopped) {
 		if (annibale_halting_poweroff) {
 			MiniIOMobileFramebufferPowerOff();
@@ -847,10 +870,11 @@ loader_return(void)
 		}
 	}
 
+#endif
 	hv_wdt_pet_NOW();
 	/* reason 3 keeps loader memory held even if every kernel CPU is off. */
 	uint64_t held_device = !iris_quiesced ? 9 : !cam_quiesced ? 10 : !modem_quiesced ? 4 : !its_quiesced ? 11 :
-	    !display_quiesced ? 12 : !ufs_quiesced ? 13 : 0;
+	    !display_quiesced ? 12 : !ufs_quiesced ? 13 : !gpu_quiesced ? 14 : !touch_quiesced ? 15 : 0;
 	loader_jump(held_device == 0 ? 0 : 3, held_device);
 }
 
@@ -917,9 +941,11 @@ loader_return_timer(__unused thread_call_param_t p0, __unused thread_call_param_
 		loader_panic_sync_ufs("return_panic_timer", 2);
 	}
 	if (!as_panic) {
+#ifndef SONGYUAN_PORT
 		annibale_var_save_on_return();   /* the data volume kept, while the system is still whole */
 		annibale_wifi_stop();            /* and the Wi-Fi DSP, if it runs, shut down */
 		annibale_modem_stop();
+#endif
 	}
 	if (PE_parse_boot_argn("return_cpu", &cpu, sizeof(cpu)) && cpu <= (uint32_t)ml_get_max_cpu_number() &&
 	    cpu_xcall((int)cpu, loader_return_test, (void *)(uintptr_t)(as_panic ? 2 : 1)) == KERN_SUCCESS) {
@@ -962,9 +988,11 @@ loader_stop_poll(__unused thread_call_param_t p0, __unused thread_call_param_t p
 		for (const char *c = banner; *c; c++) {
 			loader_log_putc(*c);
 		}
+#ifndef SONGYUAN_PORT
 		annibale_var_save_on_return();
 		annibale_wifi_stop();
 		annibale_modem_stop();
+#endif
 		loader_return();
 	}
 	clock_interval_to_deadline(100, NSEC_PER_MSEC, &deadline);

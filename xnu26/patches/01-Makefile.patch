@@ -8,8 +8,8 @@ index d1aaba5ea82f..1000596174ed 100644
  
 -export SYSCTL_HW_PHYSICALCPU := $(shell /usr/sbin/sysctl -n hw.physicalcpu)
 -export SYSCTL_HW_LOGICALCPU  := $(shell /usr/sbin/sysctl -n hw.logicalcpu)
-+export SYSCTL_HW_PHYSICALCPU := $(shell nproc)
-+export SYSCTL_HW_LOGICALCPU  := $(shell nproc)
++export SYSCTL_HW_PHYSICALCPU := $(shell if command -v nproc >/dev/null 2>&1; then nproc; else sysctl -n hw.logicalcpu; fi)
++export SYSCTL_HW_LOGICALCPU  := $(shell if command -v nproc >/dev/null 2>&1; then nproc; else sysctl -n hw.logicalcpu; fi)
  MAKEJOBS := --jobs=$(shell expr $(SYSCTL_HW_LOGICALCPU) + 1)
  
  default: install
@@ -19,8 +19,8 @@ index d1aaba5ea82f..1000596174ed 100644
  
 -export SYSCTL_HW_PHYSICALCPU := $(shell /usr/sbin/sysctl -n hw.physicalcpu)
 -export SYSCTL_HW_LOGICALCPU  := $(shell /usr/sbin/sysctl -n hw.logicalcpu)
-+export SYSCTL_HW_PHYSICALCPU := $(shell nproc)
-+export SYSCTL_HW_LOGICALCPU  := $(shell nproc)
++export SYSCTL_HW_PHYSICALCPU := $(shell if command -v nproc >/dev/null 2>&1; then nproc; else sysctl -n hw.logicalcpu; fi)
++export SYSCTL_HW_LOGICALCPU  := $(shell if command -v nproc >/dev/null 2>&1; then nproc; else sysctl -n hw.logicalcpu; fi)
  MAKEJOBS := --jobs=$(shell expr $(SYSCTL_HW_LOGICALCPU) + 1)
  
  default: install
@@ -30,8 +30,8 @@ index d1aaba5ea82f..1000596174ed 100644
  #
 -export SYSCTL_HW_PHYSICALCPU := $(shell /usr/sbin/sysctl -n hw.physicalcpu)
 -export SYSCTL_HW_LOGICALCPU  := $(shell /usr/sbin/sysctl -n hw.logicalcpu)
-+export SYSCTL_HW_PHYSICALCPU := $(shell nproc)
-+export SYSCTL_HW_LOGICALCPU  := $(shell nproc)
++export SYSCTL_HW_PHYSICALCPU := $(shell if command -v nproc >/dev/null 2>&1; then nproc; else sysctl -n hw.logicalcpu; fi)
++export SYSCTL_HW_LOGICALCPU  := $(shell if command -v nproc >/dev/null 2>&1; then nproc; else sysctl -n hw.logicalcpu; fi)
  MAKEJOBS := --jobs=$(shell expr $(SYSCTL_HW_LOGICALCPU) + 1)
  
  TOP_TARGETS = \

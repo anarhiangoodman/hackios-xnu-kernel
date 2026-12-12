@@ -1,7 +1,11 @@
 /* ------------------------------------------------------------------------ */
 /* Fixed conventions shared with the boot shim, the packer and the kernel   */
 
+#if defined(SONGYUAN_STAGE1) || defined(SONGYUAN_PORT)
+#define PAYLOAD_BASE        0xC7800000ULL
+#else
 #define PAYLOAD_BASE        0xF0000000ULL
+#endif
 #define PAYLOAD_MAGIC       0x50554E58u /* "XNUP" */
 
 struct payload_header { uint32_t magic; uint32_t size; };
@@ -38,7 +42,7 @@ struct payload_entry { char name[16]; uint32_t size; uint32_t reserved; };
  */
 #define PAYLOAD_RESERVE_SIZE 0x03800000ULL        /* R: [PAYLOAD_BASE, PAYLOAD_BASE + R) stays reserved in the UEFI memory map */
 #define PAYLOAD_CONTAINER_MAX 0x03700000ULL       /* C: largest downloaded or parsed container, header included */
-#define PANIC_LOG_BASE      0xF3700000ULL         /* inside the reservation, right after the container bound; up to PAYLOAD_BASE + PAYLOAD_RESERVE_SIZE the RAM stays reserved */
+#define PANIC_LOG_BASE      (PAYLOAD_BASE + PAYLOAD_CONTAINER_MAX)         /* inside the reservation, right after the container bound; up to PAYLOAD_BASE + PAYLOAD_RESERVE_SIZE the RAM stays reserved */
 
 /* ------------------------------------------------------------------------ */
 /* XNU structures (pexpert/pexpert/arm64/boot.h, mach-o/loader.h)           */
@@ -508,6 +512,9 @@ write_logs(const char *klog, uint64_t klog_len)
 	efi_block_io *bio;
 
 	compose_logs(klog, klog_len);
+#if defined(SONGYUAN_STAGE1) || defined(SONGYUAN_PORT)
+	return; /* staged USB text only; no partition discovery or writes */
+#endif
 	/* while memory and devices are held, or after a firmware fault, not even the firmware's
 	 * partition query runs (find_log_partition walks BootServices); the staged text is what
 	 * "upload" fetches. The active watch loop is the only exception, and the exception
@@ -851,6 +858,11 @@ static const struct identity {
 	uint32_t chip_id, board_id;
 	struct identity_table root, product, haptics, camera, buttons, audio;
 } identities[] = {
+#ifdef SONGYUAN_PORT
+    { "v54", "t8150", 0x8150, 0x0e, IDENTITY_TABLE(v54_identity_root), IDENTITY_TABLE(v54_identity_product),
+      IDENTITY_TABLE(v54_identity_haptics), IDENTITY_TABLE(v54_identity_camera), IDENTITY_TABLE(v54_identity_buttons),
+      IDENTITY_TABLE(v54_identity_audio) },
+#endif
 	{ "d22", "t8015", 0x8015, 0x06, IDENTITY_TABLE(identity_root), IDENTITY_TABLE(identity_product),
 	  IDENTITY_TABLE(identity_haptics), IDENTITY_TABLE(identity_camera), { NULL, 0, NULL }, { NULL, 0, NULL } },
 	{ "v57", "t8150", 0x8150, 0x08, IDENTITY_TABLE(v57_identity_root), IDENTITY_TABLE(v57_identity_product),

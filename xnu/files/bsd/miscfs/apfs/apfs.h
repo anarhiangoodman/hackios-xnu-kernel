@@ -289,7 +289,8 @@ void apfs_unlock_exclusive(struct apfs_mount *am);
  */
 struct apfs_wtx *apfs_wtx_of(struct apfs_mount *am);
 daddr64_t apfs_wdevblock(struct apfs_mount *am, uint64_t addr, uint64_t in);
-void apfs_wmap_add(struct apfs_mount *am, uint64_t addr, uint64_t blocks, uint64_t id, uint64_t off);
+int apfs_wmap_reserve(struct apfs_mount *am);
+int apfs_wmap_add(struct apfs_mount *am, uint64_t addr, uint64_t blocks, uint64_t id, uint64_t off);
 void apfs_wio_start(struct apfs_mount *am, buf_t bp);
 void apfs_wdirty(struct apfs_mount *am, bool here);
 void apfs_wnote(struct apfs_mount *am, uint64_t id);

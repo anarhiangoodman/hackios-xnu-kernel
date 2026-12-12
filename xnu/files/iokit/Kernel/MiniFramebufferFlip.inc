@@ -358,6 +358,9 @@ flip_kick(void)
 static void
 flip_start(uint64_t fb, uint8_t * fbBase, uint32_t bytes, uint32_t rows)
 {
+#ifdef SONGYUAN_PORT
+    return; /* inherited GOP only until SM8850 DPU/DSI is mapped */
+#endif
 	uint64_t b;
 
 	if ((gFlip == 0 && gDim == 0 && gDcs == 0) || !flip_clocks() ||

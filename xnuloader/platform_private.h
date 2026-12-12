@@ -14,6 +14,7 @@ struct platform {
 	uint32_t core_mpidr[8];          /* CPU node reg values, indexed by physical core number. */
 	uint32_t timeout_scale;          /* a kernel on several cores gets this much longer to wait for a lock, 0: as it is */
 	uint32_t small_cores;            /* a bit for each of the slower cores, by number: "small-core" in the device tree */
+	uint32_t fb_height;             /* shared GOP base requires a panel-height match */
 	uint64_t fb_base;                /* the framebuffer the firmware reports (GOP): it tells this device apart */
 };
 
@@ -53,6 +54,16 @@ static const struct platform platform_annibale = {
 	.fb_base = 0xFC800000,
 };
 
+/* songyuan: stock Canoe DT and previously verified GOP geometry. */
+static const struct platform platform_songyuan = {
+ .name="songyuan", .io_base=0x00400000, .io_size=0x3fc00000,
+ .gic_dist=0x17000000, .gic_redist=0x17080000,
+ .gic_redist_size=0x200000, .gic_redist_stride=0x40000,
+ .uart=0, .log_other_cpu=0, .cores=8,
+ .core_mpidr={0,0x100,0x200,0x300,0x400,0x500,0x10000,0x10100},
+ .small_cores=0x3f, .fb_base=0xfc800000, .fb_height=2608,
+};
+
 /*
  * The devices the loader knows, told apart by the framebuffer base their UEFI reports. A port to another
  * device adds its description here (common/new-device.sh writes a starting point, docs/PORTING.md says
@@ -60,6 +71,7 @@ static const struct platform platform_annibale = {
  */
 static const struct platform *const platforms[] = {
 	&platform_annibale,
+	&platform_songyuan,
 };
 
 static int

@@ -90,3 +90,4 @@
 88-bsd%netinet%in.c.patch
 89-bsd%netinet%in_var.h.patch
 90-bsd%netinet%raw_ip.c.patch
+91-bsd%kern%kern_exit.c.patch

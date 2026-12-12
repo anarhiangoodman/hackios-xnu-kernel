@@ -35,6 +35,9 @@
 #include <kern/backtrace.h>
 #include <vm/vm_map_xnu.h>
 #include <sys/errno.h>
+#ifdef SONGYUAN_PORT
+#include <arm/machine_routines.h>
+#endif
 
 #define ANNIBALE_TD_THREADS      48
 #define ANNIBALE_TD_FRAMES       32
@@ -81,6 +84,31 @@ annibale_td_backtrace(int pid, vm_map_t map, thread_t thread)
 	} while (at < count);
 }
 
+#ifdef SONGYUAN_PORT
+/* Best-effort sleeping-thread snapshot, bounded to its stack, with no faulting loads. */
+static void
+songyuan_td_kernel(int pid, thread_t thread)
+{
+    uintptr_t base = thread->kernel_stack;
+    uintptr_t top = (uintptr_t)thread->machine.kstackptr;
+    if (!(thread->state & TH_WAIT) || (thread->state & TH_RUN) || !base ||
+        top < base || top > base + kernel_stack_size - sizeof(struct thread_kernel_state)) return;
+    struct arm_kernel_saved_state ss;
+    uintptr_t state = top + __builtin_offsetof(struct thread_kernel_state, machine.ss);
+    if (ml_nofault_copy(state, (vm_offset_t)&ss, sizeof(ss)) != sizeof(ss)) return;
+    uintptr_t fp = ss.fp;
+    for (unsigned i=0;i<24;i++) {
+        uintptr_t frame[2];
+        if ((fp & 15) || fp < base || fp > base+kernel_stack_size-sizeof(frame) ||
+            ml_nofault_copy(fp,(vm_offset_t)frame,sizeof(frame)) != sizeof(frame)) break;
+        annibale_tl("tl: kbt %d tid %llu frame %u pc %llx\n",pid,
+            (unsigned long long)thread_tid(thread),i,(unsigned long long)frame[1]);
+        if (frame[0]<=fp) break;
+        fp=frame[0];
+    }
+}
+#endif
+
 void
 annibale_thread_dump(task_t task, int pid, uint64_t exec_base, const char *exec_image)
 {
@@ -122,6 +150,9 @@ annibale_thread_dump(task_t task, int pid, uint64_t exec_base, const char *exec_
 
 	for (unsigned i = 0; i < kept; i++) {
 		annibale_td_backtrace(pid, map, held[i]);
+#ifdef SONGYUAN_PORT
+        songyuan_td_kernel(pid, held[i]);
+#endif
 		thread_deallocate(held[i]);
 	}
 	vm_map_deallocate(map);

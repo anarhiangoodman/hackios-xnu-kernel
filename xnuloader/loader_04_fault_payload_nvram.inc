@@ -48,6 +48,13 @@ smc_call(uint64_t id, uint64_t a1, uint64_t a2, uint64_t *r1, uint64_t *r2)
 static void
 wdt_pet(void)
 {
+#ifdef SONGYUAN_STAGE1
+    if(wdt_armed && !firmware_fault &&
+       READ_SYSREG(CNTVCT_EL0)-host_last_cmd < 120*READ_SYSREG(CNTFRQ_EL0))
+        smc_call(VIRT_WDT_PET,0,0,NULL,NULL);
+    return;
+#endif
+
 	if (running_live != NULL) {
 		host_last_cmd = READ_SYSREG(CNTVCT_EL0);
 	}
@@ -75,7 +82,7 @@ wdt_arm(void)
 {
 	uint64_t ctl = 0, since = 0;
 
-	if (PLAT != &platform_annibale) {
+	if (PLAT != &platform_annibale && PLAT != &platform_songyuan) {
 		return; /* SMC is not routed anywhere useful on QEMU virt */
 	}
 	uint64_t st = smc_call(VIRT_WDT_STATUS, 0, 0, &ctl, &since);

@@ -541,7 +541,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		low_dma = at;
 		print("low DMA memory %x size %x\n", low_dma, LOW_DMA_SIZE);
 	}
-	if (ufs_requested >= 2 && !hc_init()) {
+	if (ufs_requested >= 2 && !skip_ufs_arbitration && !hc_init()) {
 		kernel_resources_held = 1;
 		print("ufs: UEFI transfer list unconfirmed; reset before starting another payload\n");
 		set_result("returned-held", 0, 0);

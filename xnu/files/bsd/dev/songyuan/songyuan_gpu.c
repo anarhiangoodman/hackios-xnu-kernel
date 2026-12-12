@@ -1,0 +1,5 @@
+#include "songyuan_gpu_01.inc"
+#include "songyuan_gpu_02.inc"
+#include "songyuan_gpu_power.inc"
+#include "songyuan_gpu_03.inc"
+#include "songyuan_gpu_abi.inc"

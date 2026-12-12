@@ -1,3 +1,4 @@
+#ifndef SONGYUAN_PORT
 /* AnnibaleGPU C ABI backed by the SM8750 Adreno 830 driver. */
 #include "../adreno8/adreno8_private.h"
 #include "../adreno8/adreno8_memory_private.h"
@@ -393,3 +394,5 @@ annibale_gpu_stop(void)
 	}
 	adreno8_bo_stop();
 }
+
+#endif /* !SONGYUAN_PORT: native backend supplies ABI */

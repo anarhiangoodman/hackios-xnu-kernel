@@ -74,6 +74,9 @@ int annibale_klog_write(const void *buf, uint64_t len);
 int
 annibale_klog_write(const void *buf, uint64_t len)
 {
+#ifdef SONGYUAN_PORT
+    return EROFS;
+#endif
 	uint32_t part;
 	uint64_t at;
 

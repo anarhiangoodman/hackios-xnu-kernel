@@ -168,8 +168,8 @@ fi
 # The reserved-identifier warnings go off here too: makedefs only reads per-file $@_CWARNFLAGS_ADD, so a
 # global CWARNFLAGS_ADD does nothing, and a full build otherwise logs about 230,000 of them (200 MB).
 # clang applies -Wno-X wherever it stands relative to the -Weverything that CWARNFLAGS adds later.
-${MAKE:-gmake} XCRUN="$XNU26_ROOT/xnu26/xcrun" SDKROOT="$XNU26_SDK" ANNIBALE_OBJECTS="$LX" \
-  RC_NONARCH_CFLAGS="-ffile-prefix-map=$SRC/= -Wno-reserved-identifier -Wno-reserved-macro-identifier" \
+${MAKE:-make} XCRUN="$XNU26_ROOT/xnu26/xcrun" SDKROOT="$XNU26_SDK" ANNIBALE_OBJECTS="$LX" \
+  RC_NONARCH_CFLAGS="-ffile-prefix-map=$SRC/= -Wno-reserved-identifier -Wno-reserved-macro-identifier -DSONGYUAN_PORT=1" \
   ARCH_CONFIGS=ARM64 MACHINE_CONFIGS=${MACHINE:-BCM2837} KERNEL_CONFIGS=${KERNEL_CONFIG:-DEVELOPMENT} \
   ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64 BUILD_WERROR=0 BUILD_LTO=0 DO_CTFMERGE=0 BUILD_DSYM=${BUILD_DSYM:-0} LOGCOLORS=n \
   KEXT_CREATE_SYMBOL_SET=/usr/bin/true "${make_args[@]}" || exit $?

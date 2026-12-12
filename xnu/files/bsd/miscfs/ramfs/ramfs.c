@@ -47,6 +47,7 @@
 #include <sys/vnode_internal.h>
 #include <sys/xattr.h>
 #include <uuid/uuid.h>
+#include <pexpert/pexpert.h>
 #include <vfs/vfs_support.h>
 #include <vm/vm_kern.h>
 
@@ -745,6 +746,16 @@ ramfs_mount(mount_t mp, __unused vnode_t devvp, __unused user_addr_t data, __unu
 	rm->rm_next_docid = 1;
 	/* a runaway writer must not be able to take the whole machine: a quarter of memory at most */
 	rm->rm_max_pages = (max_mem / 4) / PAGE_SIZE;
+#ifdef SONGYUAN_PORT
+	/* Fresh system-app migration needs more than the default quarter of RAM.
+	 * Opt-in only; never exceed half RAM or reduce the default reservation. */
+	uint32_t data_mb = 0;
+	if (PE_parse_boot_argn("songyuan_ramdata_mb", &data_mb, sizeof(data_mb))) {
+		uint64_t bytes = (uint64_t)data_mb << 20;
+		if (bytes >= max_mem / 4 && bytes <= max_mem / 2)
+			rm->rm_max_pages = bytes / PAGE_SIZE;
+	}
+#endif
 
 	rm->rm_hash = kalloc_type(struct ramfs_node *, RAMFS_HASH_SIZE, Z_WAITOK | Z_ZERO | Z_NOFAIL);
 	rm->rm_root = ramfs_node_alloc(rm, VDIR, NULL);

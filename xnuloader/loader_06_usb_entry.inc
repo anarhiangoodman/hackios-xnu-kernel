@@ -656,6 +656,26 @@ static void
 fb_command(char *cmd)
 {
 	int live = running_live != NULL;
+#ifdef SONGYUAN_PORT
+    if (str_eq(cmd,"getvar:platform")) { fb_reply("OKAY","songyuan");return; }
+    if (str_eq(cmd,"getvar:songyuan-stage")) { fb_reply("OKAY",live?"runtime":"runtime-ready");return; }
+    if (str_eq(cmd,"reboot") && !live) { fb_reply("OKAY","");psci_reset_attempt();firmware_fault=1;return; }
+    if (!(starts_with(cmd,"getvar:") || starts_with(cmd,"download:") || str_eq(cmd,"upload") ||
+          str_eq(cmd,"oem run") || str_eq(cmd,"oem log") || str_eq(cmd,"oem screenshot") ||
+          str_eq(cmd,"oem stop") || starts_with(cmd,"oem sh "))) {
+        fb_reply("FAIL","songyuan runtime: command not permitted");return;
+    }
+#endif
+#ifdef SONGYUAN_STAGE1
+    if(str_eq(cmd,"reboot")) { fb_reply("OKAY", "");int64_t status=psci_reset_attempt();firmware_fault=1;set_result("reset-failed",(uint64_t)status,0);return; }
+    if(str_eq(cmd,"getvar:platform")) { fb_reply("OKAY", "songyuan");return; }
+    if(str_eq(cmd,"getvar:songyuan-stage")) { fb_reply("OKAY", "usb-readonly-1");return; }
+    if(!(starts_with(cmd,"getvar:") || str_eq(cmd,"upload") ||
+         str_eq(cmd,"oem log") || str_eq(cmd,"oem screenshot"))) {
+        fb_reply("FAIL","songyuan stage1: read-only USB commands only");return;
+    }
+#endif
+
 
 	host_last_cmd = READ_SYSREG(CNTVCT_EL0);
 	menu_host_command(cmd);
@@ -935,7 +955,14 @@ fb_command(char *cmd)
 			if (running_live != NULL) {
 				compose_live_log(running_live, running_slide);
 			} else {
+#ifdef SONGYUAN_PORT
+                const char *saved=(const char *)(uintptr_t)loader_ctx[CTX_LOG_PA];
+                uint64_t length=loader_ctx[CTX_LOG_LEN];
+                compose_logs(!kernel_resources_held && saved && length <= (1536u<<10) ? saved:NULL,
+                             !kernel_resources_held && saved && length <= (1536u<<10) ? length:0);
+#else
 				compose_logs(NULL, 0);
+#endif
 			}
 			fb_reply("OKAY", "");
 		} else if (starts_with(cmd, "reboot") || starts_with(cmd, "oem reboot")) {
@@ -1128,7 +1155,8 @@ efi_main(efi_handle image, efi_system_table *st)
 		SCREEN.height = GOP->mode->info->height;
 		SCREEN.stride = GOP->mode->info->pixels_per_scanline * 4;
 		for (unsigned i = 0; i < sizeof(platforms) / sizeof(platforms[0]); i++)
-			if (platforms[i]->fb_base == SCREEN.base)
+			if (platforms[i]->fb_base == SCREEN.base &&
+                (platforms[i]->fb_height == 0 || platforms[i]->fb_height == SCREEN.height))
 				PLAT = platforms[i];
 #ifdef DIRECT_PHONE_PLAT
 		/* built for one phone: a framebuffer none of the known ones matches is ours */
@@ -1141,6 +1169,27 @@ efi_main(efi_handle image, efi_system_table *st)
 		print("display %d x %d at %x\n", (uint64_t)SCREEN.width, (uint64_t)SCREEN.height, SCREEN.base);
 	}
 	print("platform %s\n", PLAT->name);
+#ifdef SONGYUAN_STAGE1
+    if(PLAT != &platform_songyuan) {
+        print("songyuan: GOP identity mismatch; stage1 stopped\n");
+        ST->rt->reset_system(0,0,0,NULL);return 0;
+    }
+    print("songyuan stage1: read-only USB; no storage, slot menu, kernel or MMIO drivers\n");
+    set_result("idle",0,0);
+    wdt_arm();
+    if(usb_start()) { flush_log();for(;;) { wdt_pet();usb_poll_command(); } }
+    ST->rt->reset_system(0,0,0,NULL);return 0;
+#endif
+
+#ifdef SONGYUAN_PORT
+    if (PLAT != &platform_songyuan) { psci_reset_attempt(); return 0; }
+    skip_ufs_arbitration = 1; /* no K90 controller MMIO or native handoff */
+    install_exception_hook(); wdt_arm(); screen_quiet = 1;
+    print("songyuan runtime: RAM payload, read-only storage, no slot maintenance\n");
+    set_result("idle",0,0);
+    if (usb_start()) { flush_log(); for (;;) { wdt_pet(); usb_poll_command(); } }
+    psci_reset_attempt(); return 0;
+#endif
 	skip_ufs_arbitration = (PLAT == &platform_annibale); /* Native UFS driver owns controller setup on K90. */
 	install_exception_hook();
 	wdt_arm();

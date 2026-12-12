@@ -381,6 +381,13 @@ audio_recording_init(void)
 void
 annibale_audio_init(void)
 {
+#ifdef SONGYUAN_PORT
+    extern void hakios_gen8_init(void);
+    hakios_gen8_init();
+    annibale_outbox_init();
+    printf("songyuan: K90 audio/PMIC/radio/GPU initializers excluded\n");
+    return;
+#endif
 	annibale_reboot_probe();
 	annibale_pon_log();
 	int major = cdevsw_add(-1, &audio_cdevsw);

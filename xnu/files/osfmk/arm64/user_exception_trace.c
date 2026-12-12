@@ -140,6 +140,27 @@ user_abort_trace(void)
 	}
 	printf("userabort: %s[%d] aborts, shared cache slide 0x%x; called from:", proc ? proc_name_address(proc) : "?",
 	    proc ? proc_pid(proc) : -1, slide);
+#ifdef SONGYUAN_PORT
+    if (proc && strncmp(proc_name_address(proc), "mobileactivatio", 15)==0) {
+        uint64_t tail=get_saved_state_reg(state,3);
+        char context[1537]={0};
+        if (tail>0x100000600ULL && copyin(tail-1024,context,1536)==0) {
+            for(unsigned j=0;j<1536;j++) if(context[j]<32 || context[j]>126) context[j]=' ';
+            printf("activation error context: %.1536s\n",context);
+        }
+        printf("\nactivation trap registers: pc=%llx lr=%llx",
+            (unsigned long long)get_saved_state_pc(state),(unsigned long long)get_saved_state_lr(state));
+        for (unsigned r=0;r<29;r++) {
+            uint64_t value=get_saved_state_reg(state,r);char text[512]={0};vm_size_t n=0;
+            printf(" x%u=%llx",r,(unsigned long long)value);
+            if (plausible_user_address(value) && copyinstr(value,text,sizeof(text),&n)==0 && n>12) {
+                bool ascii=true;for(unsigned j=0;j<12;j++) if(text[j]<32 || text[j]>126) ascii=false;
+                if(ascii) printf(" [%.500s]",text);
+            }
+        }
+        printf("\n");
+    }
+#endif
 	fp = (uint64_t)get_saved_state_fp(state);
 	for (int depth = 0; depth < 24 && plausible_user_address(fp) && (fp & 7) == 0; depth++) {
 		if (copyin((user_addr_t)fp, frame, sizeof(frame)) != 0) {

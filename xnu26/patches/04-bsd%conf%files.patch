@@ -2,11 +2,13 @@ diff --git a/bsd/conf/files b/bsd/conf/files
 index 60d8aa6..f8d3038 100644
 --- a/bsd/conf/files
 +++ b/bsd/conf/files
-@@ -108,6 +108,73 @@ bsd/dev/munge.c 			optional config_requires_u32_munging
+@@ -108,6 +108,75 @@ bsd/dev/munge.c 			optional config_requires_u32_munging
  bsd/dev/unix_startup.c			standard
  
  bsd/dev/monotonic.c         optional config_cpu_counters
 +bsd/dev/annibale/annibale_bt_probe.c		standard
++bsd/dev/songyuan/songyuan_gpu.c	standard
++bsd/dev/songyuan/songyuan_touch.c	standard
 +bsd/dev/annibale/annibale_input.c		standard
 +bsd/dev/annibale/annibale_threads.c	standard
 +bsd/dev/annibale/annibale_virtio_input.c	standard

@@ -149,8 +149,8 @@ apfs_wdevblock(struct apfs_mount *am, uint64_t addr, uint64_t in)
 }
 
 /* A mapping vnop_blockmap gave for writing; with the exclusive lock held. */
-void
-apfs_wmap_add(struct apfs_mount *am, uint64_t addr, uint64_t blocks, uint64_t id, uint64_t off)
+int
+apfs_wmap_reserve(struct apfs_mount *am)
 {
 	struct apfs_wmount *wm = am->am_w;
 	uint64_t deadline;
@@ -160,10 +160,21 @@ apfs_wmap_add(struct apfs_mount *am, uint64_t addr, uint64_t blocks, uint64_t id
 	while (wm->wm_nmap == APFS_WMAP_MAX) {
 		if (lck_spin_sleep_deadline(&wm->wm_spin, LCK_SLEEP_DEFAULT, (event_t)&wm->wm_nmap,
 		    THREAD_UNINT, deadline) == THREAD_TIMED_OUT && wm->wm_nmap == APFS_WMAP_MAX) {
-			wm->wm_map[0] = wm->wm_map[--wm->wm_nmap];      /* never sent: forgotten */
 			wm->wm_slow_drains++;
+			lck_spin_unlock(&wm->wm_spin);
+			return EBUSY; /* retain all unsent mappings */
 		}
 	}
+	lck_spin_unlock(&wm->wm_spin);
+	return 0;
+}
+
+int
+apfs_wmap_add(struct apfs_mount *am, uint64_t addr, uint64_t blocks, uint64_t id, uint64_t off)
+{
+	struct apfs_wmount *wm = am->am_w;
+	lck_spin_lock(&wm->wm_spin);
+	if (wm->wm_nmap >= APFS_WMAP_MAX) { lck_spin_unlock(&wm->wm_spin); return EBUSY; }
 	wm->wm_map[wm->wm_nmap].addr = addr;
 	wm->wm_map[wm->wm_nmap].end = addr + blocks;
 	wm->wm_map[wm->wm_nmap].left = blocks;
@@ -172,6 +183,7 @@ apfs_wmap_add(struct apfs_mount *am, uint64_t addr, uint64_t blocks, uint64_t id
 	wm->wm_nmap++;
 	wm->wm_data_dirty = true;
 	lck_spin_unlock(&wm->wm_spin);
+	return 0;
 }
 
 bool

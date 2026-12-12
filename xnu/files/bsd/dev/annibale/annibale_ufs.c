@@ -184,10 +184,21 @@ SYSCTL_QUAD(_kern_annibale, OID_AUTO, darwin_var_bytes, CTLFLAG_RD | CTLFLAG_LOC
 static int
 ufs_request(uint32_t op, uint32_t part, uint64_t lba, uint64_t count, uint8_t *dst, const uint8_t *src)
 {
+	if (part >= ufs_page->parts || !count || !ufs_page->part[part].block_size ||
+	    count > ufs_page->buffer_size / ufs_page->part[part].block_size ||
+	    lba >= ufs_page->part[part].blocks || count > ufs_page->part[part].blocks-lba) return EINVAL;
 	uint64_t bytes = count * ufs_page->part[part].block_size, started, waited_ms = 0;
 	uint32_t seq = ++ufs_seq;
 	int64_t status;
 
+#ifdef SONGYUAN_PORT
+    int persistent_data = 0;
+    if (op != BLOCK_OP_READ) PE_parse_boot_argn("songyuan_persistent_data", &persistent_data, sizeof(persistent_data));
+    if (op != BLOCK_OP_READ && persistent_data != 1) return EROFS;
+    if (op != BLOCK_OP_READ && (op != BLOCK_OP_WRITE ||
+        (int)part != ufs_darwin_var_part || ufs_page->write_part_plus_one != part+1 ||
+        (ufs_page->part[part].blocks != 4194304ULL || ufs_page->part[part].block_size != 4096))) return EROFS;
+#endif
 	if (ufs_dead) {
 		return EIO;
 	}
@@ -961,7 +972,7 @@ annibale_ufs_init(void)
 	 */
 	check = 0;
 	memset(ufs_lun, 0xff, sizeof(ufs_lun));
-	if (PE_parse_boot_argn("ufs_native", &check, sizeof(check)) && check != 0) {
+	if (annibale_platform_is_annibale() && PE_parse_boot_argn("ufs_native", &check, sizeof(check)) && check != 0) {
 		struct ufshc_loader offer = {
 			.hc_pa = ufs_page->native.hc_pa, .area_pa = ufs_page->native.area_pa,
 			.area_size = ufs_page->native.area_size, .ucd_offset = ufs_page->native.ucd_offset,
@@ -1014,6 +1025,9 @@ annibale_ufs_init(void)
 		}
 	}
 	annibale_ufs_sync_rtc();
+#ifdef SONGYUAN_PORT
+    return; /* no persistent Data/NVRAM provisioning in this port */
+#endif
 	var_probe();
 	AnnibaleNVRAMStart();
 

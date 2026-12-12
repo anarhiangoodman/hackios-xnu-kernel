@@ -1,8 +1,23 @@
 diff --git a/bsd/vm/vm_unix.c b/bsd/vm/vm_unix.c
-index 64d187a50afc..1c3ff6ff16ff 100644
+index 64d187a..4c920aa 100644
 --- a/bsd/vm/vm_unix.c
 +++ b/bsd/vm/vm_unix.c
-@@ -1724,7 +1724,19 @@ after_root_check:
+@@ -1716,7 +1716,13 @@ after_root_check:
+ 		 * is either on the root volume or in the preboot cryptex volume.
+ 		 */
+ 		assert(rdir_vp != NULL);
+-		if (srfmp->vp->v_mount != rdir_vp->v_mount) {
++        /* Follow a readonly bind alias for volume provenance only. Keep the opened
++         * vnode for signature verification, paging and UBC code-signing state. */
++        vnode_t policy_backing = NULLVP, policy_vp = srfmp->vp;
++        extern int bindfs_getbackingvnode(vnode_t, vnode_t *);
++        if ((vnode_mount(policy_vp)->mnt_flag & MNT_RDONLY) &&
++            bindfs_getbackingvnode(policy_vp,&policy_backing)==0) policy_vp=policy_backing;
++		if (policy_vp->v_mount != rdir_vp->v_mount) {
+ 			vnode_t preboot_vp = NULL;
+ #if XNU_TARGET_OS_OSX
+ #define PREBOOT_CRYPTEX_PATH "/System/Volumes/Preboot/Cryptexes"
+@@ -1724,7 +1730,19 @@ after_root_check:
  #define PREBOOT_CRYPTEX_PATH "/private/preboot/Cryptexes"
  #endif
  			error = vnode_lookup(PREBOOT_CRYPTEX_PATH, 0, &preboot_vp, vfs_context_current());
@@ -13,13 +28,27 @@ index 64d187a50afc..1c3ff6ff16ff 100644
 +			 * that volume's; this port mounts the image there as it is (bsd/miscfs/apfs), a
 +			 * mount of its own whose covered directory is Preboot's Cryptexes/<name>.
 +			 */
-+			if (error == 0 && srfmp->vp->v_mount != preboot_vp->v_mount &&
-+			    srfmp->vp->v_mount != NULL && srfmp->vp->v_mount->mnt_vnodecovered != NULLVP &&
-+			    srfmp->vp->v_mount->mnt_vnodecovered->v_mount == preboot_vp->v_mount &&
-+			    srfmp->vp->v_mount->mnt_vnodecovered->v_parent == preboot_vp) {
++			if (error == 0 && policy_vp->v_mount != preboot_vp->v_mount &&
++			    policy_vp->v_mount != NULL && policy_vp->v_mount->mnt_vnodecovered != NULLVP &&
++			    policy_vp->v_mount->mnt_vnodecovered->v_mount == preboot_vp->v_mount &&
++			    policy_vp->v_mount->mnt_vnodecovered->v_parent == preboot_vp) {
 +				(void)vnode_put(preboot_vp);
 +				preboot_vp = NULL;
-+			} else if (error || srfmp->vp->v_mount != preboot_vp->v_mount) {
++			} else if (error || policy_vp->v_mount != preboot_vp->v_mount) {
  				SHARED_REGION_TRACE_ERROR(
  					("shared_region: %p [%d(%s)] map(%p:'%s'): "
  					"not on process' root volume nor preboot volume\n",
+@@ -1736,11 +1754,13 @@ after_root_check:
+ 				if (preboot_vp) {
+ 					(void)vnode_put(preboot_vp);
+ 				}
++				if (policy_backing != NULLVP) vnode_put(policy_backing);
+ 				goto done;
+ 			} else if (preboot_vp) {
+ 				(void)vnode_put(preboot_vp);
+ 			}
+ 		}
++        if (policy_backing != NULLVP) vnode_put(policy_backing);
+ #endif /* CONFIG_CSR */
+ 
+ 		if (scdir_enforce) {

@@ -111,6 +111,66 @@ static struct loader_block block_shared __attribute__((aligned(0x2000)));
 static void block_io2_probe(efi_handle h, efi_block_io *bio);
 static int block_probe_requested;       /* ufs_probe=1: block_io2_probe() at block_start() */
 static efi_block_io *block_bios[BLOCK_MAX_PARTS];
+static uint8_t block_window[BLOCK_MAX_PARTS];
+static uint64_t block_window_offset[BLOCK_MAX_PARTS];
+static uint8_t root_bounce[65536] __attribute__((aligned(8192)));
+#include "shngroot.h"
+
+static efi_status root_read(efi_block_io *bio,uint64_t off,uint64_t len,uint8_t *out)
+{
+    uint64_t bs=bio->media->block_size;
+    while(len) {
+        uint64_t skip=off%bs,take=sizeof(root_bounce)-skip;
+        if(take>len) take=len;
+        uint64_t n=(skip+take+bs-1)/bs*bs;
+        efi_status status=bio->read_blocks(bio,bio->media->media_id,off/bs,n,root_bounce);
+        if(EFI_ERROR(status)) return status;
+        flush_dcache((uint64_t)(uintptr_t)root_bounce,(uint64_t)(uintptr_t)root_bounce+n);
+        memcpy(out,root_bounce+skip,take);out+=take;off+=take;len-=take;
+    }
+    return 0;
+}
+
+static void root_windows(void)
+{
+    static uint8_t manifest[4096] __attribute__((aligned(4096)));
+    struct sr_window w[2];efi_block_io *bio=find_partition_named((const char16 *)L"unixnu",7);
+    if(!bio) { print("songyuan: unixnu not found\n");return; }
+    uint64_t bs=bio->media->block_size;
+    if(!bs || bs>4096 || (bs&(bs-1)) || bio->media->last_block==~0ULL ||
+       bio->media->last_block+1>~0ULL/bs || (bio->media->last_block+1)*bs!=34359738368ULL ||
+       block_shared.parts>BLOCK_MAX_PARTS-3) return;
+    if(EFI_ERROR(root_read(bio,0,4096,manifest)) || !sr_parse(manifest,(bio->media->last_block+1)*bs,w)) {
+        print("songyuan: invalid SHNGROOT v2; root windows not published\n");return;
+    }
+    uint64_t root_image_bytes=sr_u64(manifest+16);
+    for(unsigned i=0;i<2;i++)
+        if(EFI_ERROR(root_read(bio,w[i].offset,4096,manifest)) || memcmp(manifest+32,"NXSB",4)) {
+            print("songyuan: root window has no APFS NXSB\n");return;
+        }
+    for(unsigned i=0;i<2;i++) {
+        unsigned n=block_shared.parts++;struct loader_block_part *bp=&block_shared.part[n];
+        memset(bp,0,sizeof(*bp));memcpy(bp->name,i?"root_systemos":"root_os",i?14:8);
+        bp->block_size=512;bp->blocks=w[i].size/512;bp->unit=0xffff;bp->lun=0xff;
+        block_bios[n]=bio;block_window[n]=1;block_window_offset[n]=w[i].offset;
+        print("songyuan: %s read-only offset %d bytes %d\n",bp->name,w[i].offset,w[i].size);
+    }
+    /* Fixed Data window, independent of and beyond the original SHNGROOT image. */
+    if (root_image_bytes<=17179869184ULL && !EFI_ERROR(root_read(bio,17179869184ULL,4096,manifest)) &&
+        !memcmp(manifest+32,"NXSB",4)) {
+        uint32_t data_bs; uint64_t data_blocks;
+        memcpy(&data_bs,manifest+36,4);memcpy(&data_blocks,manifest+40,8);
+        if (data_bs==4096 && data_blocks==4194304ULL && bs==4096 && !bio->media->read_only) {
+            unsigned n=block_shared.parts++;struct loader_block_part *bp=&block_shared.part[n];
+            memset(bp,0,sizeof(*bp));memcpy(bp->name,"darwin_var",11);
+            bp->block_size=4096;bp->blocks=4194304ULL;bp->unit=0xffff;bp->lun=0xff;
+            block_bios[n]=bio;block_window[n]=2;block_window_offset[n]=17179869184ULL;
+            block_shared.write_part_plus_one=n+1;block_shared.write_first=0;
+            print("songyuan: Data window available at 16 GiB, size 16 GiB\n");
+        }
+    }
+}
+
 static int block_enabled;
 static int block_darwin_var_part = -1;  /* darwin_var's index in the table; -1: not listed this run */
 static int block_darwin_nvram_part = -1;        /* darwin_nvram's, the same way */
@@ -407,6 +467,7 @@ block_start(void)
 	uint64_t nunits = 0;
 
 	memset(&block_shared, 0, sizeof(block_shared));
+	memset(block_window,0,sizeof(block_window));
 	block_tables();
 	/* the logical units: the block devices that are not partitions of another */
 	if (!EFI_ERROR(BS->locate_handle_buffer(ByProtocol, &blk_guid, NULL, &count, &handles))) {
@@ -432,7 +493,7 @@ block_start(void)
 	}
 	block_darwin_var_part = -1;
 	block_darwin_nvram_part = -1;
-	for (uint64_t i = 0; i < count && block_shared.parts + nunits < BLOCK_MAX_PARTS; i++) {
+	for (uint64_t i = 0; i < count && block_shared.parts + nunits + 3 < BLOCK_MAX_PARTS; i++) {
 		struct loader_block_part *bp = &block_shared.part[block_shared.parts];
 		efi_partition_info *info;
 		efi_block_io *bio;
@@ -491,6 +552,10 @@ block_start(void)
 		bp->flags = BLOCK_PART_UNIT;
 		block_bios[block_shared.parts++] = units[u].bio;
 	}
+	root_windows();
+#ifdef SONGYUAN_PORT
+	block_darwin_var_part = block_darwin_nvram_part = -1;
+#endif
 	/* the kernel's own transfer list: this loader's area, if the controller is as UEFI keeps it */
 	if (hc_requested && hc_known && hc_list_is_uefis() && hc_rd(HC_UTRLDBR) == 0 &&
 	    hc_rd(HC_UTMRLDBR) == 0 && (hc_rd(HC_HCE) & 1)) {
@@ -639,8 +704,8 @@ block_poll(void)
 			s = 0x800000000000000FULL;      /* EFI_ACCESS_DENIED */
 			bytes = 0;
 		} else if (op == BLOCK_OP_WRITE) {
-			if (bio == NULL || ((block_darwin_var_part < 0 || part != (uint32_t)block_darwin_var_part) &&
-			    (block_darwin_nvram_part < 0 || part != (uint32_t)block_darwin_nvram_part))) {
+			if (bio == NULL || block_window[part] != 2 || block_window_offset[part] != 17179869184ULL ||
+                block_shared.part[part].block_size != 4096 || block_shared.part[part].blocks != 4194304ULL) {
 				if (block_writes_refused++ < 8) {
 					print("ufs: a write of %d blocks from %d of %s: REFUSED\n", count, lba,
 					    block_shared.part[part].name);
@@ -659,10 +724,11 @@ block_poll(void)
 				flush_dcache((uint64_t)(uintptr_t)block_buffer,
 				    (uint64_t)(uintptr_t)block_buffer + bytes);
 				want = ufs_crc32(block_buffer, bytes);
-				s = bio->write_blocks(bio, bio->media->media_id, lba, bytes, block_buffer);
+				uint64_t physical_lba = block_window_offset[part]/bio->media->block_size + lba;
+				s = bio->write_blocks(bio, bio->media->media_id, physical_lba, bytes, block_buffer);
 				if (!EFI_ERROR(s)) {
-					bio->flush_blocks(bio);
-					s = bio->read_blocks(bio, bio->media->media_id, lba, bytes, block_buffer);
+					s = bio->flush_blocks(bio);
+					if (!EFI_ERROR(s)) s = bio->read_blocks(bio, bio->media->media_id, physical_lba, bytes, block_buffer);
 					flush_dcache((uint64_t)(uintptr_t)block_buffer,
 					    (uint64_t)(uintptr_t)block_buffer + bytes);
 					if (!EFI_ERROR(s) && ufs_crc32(block_buffer, bytes) != want) {
@@ -677,7 +743,8 @@ block_poll(void)
 				}
 			}
 		} else if (op == BLOCK_OP_READ) {
-			s = bio->read_blocks(bio, bio->media->media_id, lba, bytes, block_buffer);
+			s = block_window[part] ? root_read(bio,block_window_offset[part]+lba*block_shared.part[part].block_size,bytes,block_buffer) :
+                bio->read_blocks(bio,bio->media->media_id,lba,bytes,block_buffer);
 			/* what the controller wrote is in memory; drop whatever this core held of the buffer */
 			flush_dcache((uint64_t)(uintptr_t)block_buffer, (uint64_t)(uintptr_t)block_buffer + bytes);
 		} else {

@@ -270,21 +270,24 @@ apfs_vnop_blockmap(struct vnop_blockmap_args *ap)
 		return ENOTSUP;
 	}
 	if (ap->a_flags & VNODE_WRITE) {
+		uint64_t request = MIN((uint64_t)ap->a_size, (uint64_t)PAGE_SIZE_64 - (off & (PAGE_SIZE_64-1)));
 		bool grew = false;
 
 		apfs_lock_exclusive(am);
-		error = apfs_w_map(w, an->an_id, off, ap->a_size, false, &phys, &run);
+		error = apfs_wmap_reserve(am); /* before allocating: no untracked new extent on failure */
+		if (error == 0) error = apfs_w_map(w, an->an_id, off, request, false, &phys, &run);
 		if (error == 0 && phys == 0) {
-			error = apfs_w_map(w, an->an_id, off, ap->a_size, true, &phys, &run);
+			error = apfs_w_map(w, an->an_id, off, request, true, &phys, &run);
 			grew = error == 0;
 		}
 		if (error == 0 && phys != 0) {
-			apfs_wmap_add(am, phys, (MIN(run, (uint64_t)ap->a_size) + off % bs + bs - 1) / bs, an->an_id, off);
+			error = apfs_wmap_add(am, phys, (MIN(run, request) + off % bs + bs - 1) / bs, an->an_id, off);
 		}
-		if (grew) {             /* after apfs_wmap_add: no checkpoint names the blocks before they are sent */
+		if (grew && error == 0) {             /* after apfs_wmap_add: no checkpoint names the blocks before they are sent */
 			apfs_node_refresh(am, an);
 			apfs_wdirty(am, false);
 		}
+		run = MIN(run, request);
 		apfs_unlock_exclusive(am);
 	} else {
 		struct apfs_extent e;

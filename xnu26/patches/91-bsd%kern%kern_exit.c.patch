@@ -1,0 +1,20 @@
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1647,6 +1647,17 @@
+ 	int error = 0;
+ 	bool proc_exiting = false;
+ 
++#ifdef SONGYUAN_PORT
++    if (strncmp(p->p_comm, "mobileactivatio", 15)==0) {
++        const char *why=exit_reason ? exit_reason_get_string_desc(exit_reason) : NULL;
++        printf("songyuan exit: %s pid %d status %#x namespace %u code %llu reason %.240s\n",
++            p->p_comm,proc_getpid(p),rv,exit_reason ? exit_reason->osr_namespace : 0,
++            exit_reason ? exit_reason->osr_code : 0,why ? why : "none");
++        extern void user_abort_trace(void);
++        if (p==current_proc()) user_abort_trace();
++    }
++#endif
++
+ #if DEVELOPMENT || DEBUG
+ 	/*
+ 	 * Debug boot-arg: panic here if matching process is exiting with non-zero code.

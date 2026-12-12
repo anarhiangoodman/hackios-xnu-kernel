@@ -262,7 +262,7 @@ ui_progress(uint64_t done, uint64_t total)
 static void
 ui_flush_splash_fb(void)
 {
-	if (skip_ufs_arbitration && SCREEN.base == 0xfc800000ULL) {
+	if (PLAT == &platform_annibale && skip_ufs_arbitration && SCREEN.base == 0xfc800000ULL) {
 		uint64_t bytes = (uint64_t)SCREEN.height * SCREEN.stride;
 		clean_dcache(SCREEN.base, SCREEN.base + bytes);
 		memcpy((void *)(uintptr_t)0xfd400000ULL, (const void *)(uintptr_t)SCREEN.base, bytes);
