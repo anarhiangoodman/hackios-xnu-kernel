@@ -20,18 +20,20 @@ static bool
 songyuan_gpu_service_stop(void)
 {
 	gen8_kept = false;
-	if (!gmu_oob_set()) return false;
+	if (!gmu_oob_set()) { annibale_tl("songyuan GPU: stop failed: OOB acknowledge\n"); return false; }
 	gw(G8_CP_SQE_CNTL, 0u); gw(GBIF_HALT, 3u);
 	bool halted = false;
 	(void)g8_poll(gen8_gpu, 4u * GBIF_HALT_ACK, 3u, 3u, 10000, &halted);
-	if (!halted || !smmu_ctx_down(&gpu_smmu)) return false;
+	if (!halted) { annibale_tl("songyuan GPU: stop failed: GBIF halt acknowledge\n"); return false; }
+	if (!smmu_ctx_down(&gpu_smmu)) { annibale_tl("songyuan GPU: stop failed: GPU SMMU shutdown\n"); return false; }
 	gen8_core_up = false; gw(GBIF_HALT, 0u); gmu_oob_clear();
 	uint32_t slumber[3] = {0,0,0};
 	bool ack = hfi_send(HFI_H2F_MSG_PREPARE_SLUMBER,slumber,3,true), off = false;
 	(void)g8_poll(gen8_gmu,GMU_REG(GMU_PWR_CLK_STATUS),3u,3u,100000,&off);
-	if (!off) return false;
+	if (!off) { annibale_tl("songyuan GPU: stop failed: GMU slumber ack=%u\n",ack); return false; }
 	gmu_wr(GMU_CM3_SYSRESET,1); gmu_wr(GMU_HFI_CTRL_INIT,0);
-	if (gmu_rd(GMU_CM3_SYSRESET)!=1 || !smmu_ctx_down(&gmu_smmu)) return false;
+	if (gmu_rd(GMU_CM3_SYSRESET)!=1) { annibale_tl("songyuan GPU: stop failed: CM3 reset readback\n"); return false; }
+	if (!smmu_ctx_down(&gmu_smmu)) { annibale_tl("songyuan GPU: stop failed: GMU SMMU shutdown\n"); return false; }
 	gen8_gmu_up = false;
 	g8_wr(gen8_gpucc,GPUCC_SMMU_VOTE,(g8_rd(gen8_gpucc,GPUCC_SMMU_VOTE)&~1u)|(songyuan_saved_smmu&1u));
 	g8_wr(gen8_gpucc,GPUCC_AHB,(g8_rd(gen8_gpucc,GPUCC_AHB)&~1u)|(songyuan_saved_ahb&1u));
