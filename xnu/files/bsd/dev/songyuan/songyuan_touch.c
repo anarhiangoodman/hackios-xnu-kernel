@@ -1003,3 +1003,5 @@ void songyuan_touch_init(void)
 	    kernel_thread_start(songyuan_touch_thread, NULL, &thread) == KERN_SUCCESS)
 		thread_deallocate(thread);
 }
+
+#include "songyuan_buttons.inc"

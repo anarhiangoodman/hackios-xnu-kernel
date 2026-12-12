@@ -424,6 +424,7 @@ annibale_input_init(void)
 #ifdef SONGYUAN_PORT
     annibale_ufs_init();
     extern void songyuan_touch_init(void);songyuan_touch_init();
+    extern void songyuan_buttons_init(void);songyuan_buttons_init();
     printf("songyuan: storage mailbox enabled; board input pending FocalTech transport\n");
     return;
 #endif
