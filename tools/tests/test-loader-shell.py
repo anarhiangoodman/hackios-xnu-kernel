@@ -114,6 +114,10 @@ def main():
               function(USB, 'oem_shell') + SCENARIOS.replace('static const struct kernel_live *running_live;\n', '', 1))
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / 'shell.c'
+        # The harness runs on x86 macOS as well as ARM; retain the ordering
+        # contract without assembling the target CPU's dmb instruction.
+        source = source.replace('__asm__ volatile ("dmb ish" ::: "memory");',
+                                '__atomic_thread_fence(__ATOMIC_SEQ_CST);')
         path.write_text(source)
         subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', str(path),
                         '-o', str(Path(tmp) / 'shell')], check=True)
