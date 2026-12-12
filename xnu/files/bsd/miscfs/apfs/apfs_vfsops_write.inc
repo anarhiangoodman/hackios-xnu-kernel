@@ -271,7 +271,7 @@ apfs_wio_start(struct apfs_mount *am, buf_t bp)
 
 /*
  * Before a checkpoint, with the exclusive lock held: every data write mapped so far is sent and
- * done. Every sleep releases the mount locks so producers and completions can advance.
+ * done. Unsent mappings release mount locks; sent I/O drains with new mappings excluded.
  * The stall deadline follows completed I/O only; submissions cannot hide a stuck device.
  * Returns with the exclusive mount lock held and the time it was released (mach ticks).
  */
@@ -305,8 +305,16 @@ apfs_wio_drain(struct apfs_mount *am, int *err_out)
 			if (err_out != NULL) *err_out = wm->wm_io_error ? wm->wm_io_error : ETIMEDOUT;
 			break;
 		}
-		/* No mount locks across an I/O wait, even when all mappings were already sent.
-		 * Reacquire before observing quiescence and publishing a checkpoint. */
+		/* Once all mappings were sent, close admission until their I/O completes.
+		 * strategy and our completion filter use wm_spin only, not the mount locks.
+		 * Releasing here admits fresh blockmaps forever under migration traffic.
+		 * Unsent mappings still require the unlocked path below to make progress. */
+		if (wm->wm_nmap == 0) {
+			(void)lck_spin_sleep_deadline(&wm->wm_spin, LCK_SLEEP_DEFAULT, (event_t)&wm->wm_io,
+			    THREAD_UNINT, MIN(deadline, total_deadline));
+			continue;
+		}
+		/* Unsent mappings may need mount locks before reaching strategy. */
 		lck_spin_unlock(&wm->wm_spin);
 		gone = mach_absolute_time();
 		apfs_unlock_exclusive(am);
