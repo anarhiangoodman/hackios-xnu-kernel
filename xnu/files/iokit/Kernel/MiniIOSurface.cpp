@@ -1205,6 +1205,9 @@ MiniIOSurfaceScanoutPages(MiniIOSurface *surface, uint64_t *pages, uint32_t capa
     uint64_t bytes=surface->info.allocSize;
     if (surface->info.offset || bytes>UINT64_MAX-4095u) return kIOReturnUnsupported;
     bytes=(bytes+4095u)&~4095ULL;
+    /* A child owns only backingLength bytes of the parent's descriptor. The
+     * parent can be larger; using getLength alone exposes a neighbouring region. */
+    if (surface->backing && bytes>surface->backingLength) return kIOReturnBadArgument;
     uint32_t n=0;
     if (!miniScanoutPageRange(offset,bytes,memory->getLength(),capacity,&n)) return kIOReturnBadArgument;
     for (uint32_t i=0;i<n;i++) {
