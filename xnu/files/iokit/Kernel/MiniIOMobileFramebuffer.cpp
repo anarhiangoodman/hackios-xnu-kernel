@@ -773,7 +773,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
             songyuanDpuEnable(vinfo.v_physaddr, fRowBytes, fPanelHeight) &&
             __atomic_load_n(&surface->drawn, __ATOMIC_ACQUIRE) == completed &&
             songyuanDpuPresent(surface, fPanelWidth, fPanelHeight);
-        bool canCopy = !presented && songyuanDpuFallback();
+        bool canCopy = !presented && !syScan.poisoned;
         if (presented) {
             if (!fGraphics) {
                 fGraphics = true;
@@ -785,6 +785,9 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
             fLastFrame = mach_absolute_time();
             fLastFrameRefresh = syScan.frame;
             annibale_frames_shown = fSwapsShown;
+        } else if (canCopy && syScan.pending) {
+            /* Force full software redraw of the ABL panel before switching DPU back to it. */
+            fRowHashRows = 0;
         }
         IOLockUnlock(fLock);
         if (!canCopy) {
@@ -934,7 +937,10 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	if (fGraphics) {
 		recordFrame(swap, recorded, cleared_black, drew_panel, drawn);
 	}
-	/* its pixels copied (and recorded): the swap after it may be handed over */
+	/* its pixels copied (and recorded): switch DPU back to the freshly drawn ABL panel if needed */
+	if (gSongyuanScanout && syScan.enabled && syScan.pending) {
+		(void)songyuanDpuShowPanel();
+	}
 	IOLockLock(fSwapLock);
 	finishSwapLocked();
 	IOLockUnlock(fSwapLock);

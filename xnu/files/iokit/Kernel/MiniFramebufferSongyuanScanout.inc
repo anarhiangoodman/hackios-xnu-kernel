@@ -22,9 +22,10 @@ static constexpr uint32_t syContextRegs[] = {
     0x00, 0x04, 0x10, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x38, 0x3c
 };
 static struct {
-    bool refused, owned, enabled, poisoned, pending;
+    bool refused, owned, enabled, poisoned, pending, latching;
     unsigned nextTable, activeSlot;
     uint32_t panel, context, globalBank, savedCbar, savedCba2r, outputBits;
+    uint32_t latchFrame, latchAddr;
     uint32_t rec[2][sizeof(syRecRegs) / sizeof(uint32_t)];
     uint32_t scaler[2][sizeof(syScalerRegs) / sizeof(uint32_t)];
     uint32_t contextState[sizeof(syContextRegs) / sizeof(uint32_t)];
@@ -105,29 +106,82 @@ songyuanDisplayMapPage(uint32_t iova, uint64_t pa)
     return true;
 }
 
+static void
+songyuanClearSlot(unsigned slot)
+{
+    for (unsigned i = 0; i < syScan.pageCount[slot]; i++)
+        (void)songyuanDisplayMapPage(sySlots[slot] + i * 4096, 0);
+    syScan.pageCount[slot] = 0;
+}
+
+static bool
+songyuanDpuRetirePrevious(bool dropOld)
+{
+    if (!syScan.latching) return true;
+    uint32_t faults = syDisplayRead(syScan.context + 0x58) & syFaultMask;
+    if (!songyuanDpuWait(syScan.latchFrame, syScan.latchAddr) || faults ||
+        (syDisplayRead(syScan.context + 0x58) & syFaultMask)) {
+        syScan.faults++;
+        return false;
+    }
+    syScan.latching = false;
+    syScan.frame = syDpuRead(SY_DPU_INTF(1) + 0xac);
+    if (dropOld) {
+        unsigned prev = syScan.activeSlot ^ 1;
+        songyuanClearSlot(prev);
+        MiniIOSurfaceDrop(syScan.held[prev]);
+        syScan.held[prev] = nullptr;
+    }
+    return true;
+}
+
+static bool
+songyuanDpuLatchPanel(bool dropOld)
+{
+    if (!syScan.pending) return true;
+    if (!songyuanDpuRetirePrevious(dropOld)) return false;
+    const uint64_t since = mach_absolute_time();
+    while (syDpuRead(SY_DPU_CTL(0) + 0x18) != 0) {
+        if (micros(mach_absolute_time() - since) >= 25000) return false;
+        IODelay(50);
+    }
+    uint32_t frame = syDpuRead(SY_DPU_INTF(1) + 0xac);
+    for (unsigned pipe = 0; pipe < 2; pipe++) {
+        uint32_t base = syDpuPipe[pipe];
+        for (unsigned i = 0; i < sizeof(syRecRegs) / sizeof(*syRecRegs); i++)
+            songyuanDpuWrite(base + 0x1000 + syRecRegs[i], syScan.rec[pipe][i]);
+        for (unsigned i = 0; i < sizeof(syScalerRegs) / sizeof(*syScalerRegs); i++)
+            songyuanDpuWrite(base + 0x2000 + syScalerRegs[i], syScan.scaler[pipe][i]);
+    }
+    __asm__ volatile ("dsb sy" ::: "memory");
+    songyuanDpuWrite(SY_DPU_CTL(0) + 0x18, syScanoutFlush);
+    if (!songyuanDpuWait(frame, syScan.panel)) return false;
+    syScan.pending = false;
+    syScan.frame = syDpuRead(SY_DPU_INTF(1) + 0xac);
+    return true;
+}
+
+static bool
+songyuanDpuShowPanel()
+{
+    if (!syScan.enabled || !syScan.pending) return !syScan.poisoned;
+    if (!songyuanDpuLatchPanel(true)) {
+        syScan.poisoned = true;
+        return false;
+    }
+    for (unsigned i = 0; i < 2; i++) {
+        songyuanClearSlot(i);
+        MiniIOSurfaceDrop(syScan.held[i]);
+        syScan.held[i] = nullptr;
+    }
+    return true;
+}
+
 static bool
 songyuanDpuRestore()
 {
     if (!syScan.owned) return true;
-    if (syScan.pending) {
-        const uint64_t since = mach_absolute_time();
-        while (syDpuRead(SY_DPU_CTL(0) + 0x18) != 0) {
-            if (micros(mach_absolute_time() - since) >= 25000) return false;
-            IODelay(50);
-        }
-        uint32_t frame = syDpuRead(SY_DPU_INTF(1) + 0xac);
-        for (unsigned pipe = 0; pipe < 2; pipe++) {
-            uint32_t base = syDpuPipe[pipe];
-            for (unsigned i = 0; i < sizeof(syRecRegs) / sizeof(*syRecRegs); i++)
-                songyuanDpuWrite(base + 0x1000 + syRecRegs[i], syScan.rec[pipe][i]);
-            for (unsigned i = 0; i < sizeof(syScalerRegs) / sizeof(*syScalerRegs); i++)
-                songyuanDpuWrite(base + 0x2000 + syScalerRegs[i], syScan.scaler[pipe][i]);
-        }
-        __asm__ volatile ("dsb sy" ::: "memory");
-        songyuanDpuWrite(SY_DPU_CTL(0) + 0x18, syScanoutFlush);
-        if (!songyuanDpuWait(frame, syScan.panel)) return false;
-        syScan.pending = false;
-    }
+    if (!songyuanDpuLatchPanel(false)) return false;
     uint32_t cb = syScan.context, global = syScan.globalBank;
     songyuanDisplayWrite(cb, 0);
     if ((syDisplayRead(cb) & 1) || !songyuanDisplayTlbSync()) return false;
@@ -280,17 +334,10 @@ songyuanDpuEnable(uint64_t panel, uint32_t stride, uint32_t height)
     return true;
 }
 
-static void
-songyuanClearSlot(unsigned slot)
-{
-    for (unsigned i = 0; i < syScan.pageCount[slot]; i++)
-        (void)songyuanDisplayMapPage(sySlots[slot] + i * 4096, 0);
-    syScan.pageCount[slot] = 0;
-}
-
 static bool
 songyuanDpuPresent(MiniIOSurface *surface, uint32_t width, uint32_t height)
 {
+    if (!songyuanDpuRetirePrevious(true)) return false;
     SongyuanScanoutRect rects[2];
     uint32_t phaseY, pageCount = 0, pitch = surface->info.bytesPerRow;
     if (!songyuanScanoutGeometry(surface->info.width, surface->info.height, pitch,
@@ -353,6 +400,7 @@ songyuanDpuPresent(MiniIOSurface *surface, uint32_t width, uint32_t height)
         return false;
     }
     syScan.activeSlot = slot;
+    syScan.latching = false;
     syScan.frame = syDpuRead(SY_DPU_INTF(1) + 0xac);
     if (++syScan.shown == 1)
         IOLog("songyuan scanout: first IOSurface latched on both VIGs, frame=%u\n", syScan.frame);
