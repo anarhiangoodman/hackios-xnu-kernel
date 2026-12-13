@@ -393,6 +393,28 @@ MiniIOSurfaceDrawn(MiniIOSurface * surface, uint64_t milliseconds)
 	return done;
 }
 
+/* Native scanout fence hand-off: the caller holds the surface until the DPU
+ * retires it. No CPU pixel read/invalidate here. A newer writer appearing while
+ * gpuWait drops the lock invalidates this offer; it must be offered again. */
+#include "MiniScanoutFence.h"
+IOReturn
+MiniIOSurfacePrepareScanout(MiniIOSurface *surface, uint64_t milliseconds, uint32_t *completed)
+{
+    if (completed == NULL) return kIOReturnBadArgument;
+    *completed = 0;
+    if (surface == NULL || gGPULock == NULL || milliseconds > 100) return kIOReturnBadArgument;
+    IOLockLock(gGPULock);
+    uint32_t fence = surface->drawn;
+    IOReturn status = kIOReturnSuccess;
+    if (gGPUReported || !annibale_gpu_ready()) status = kIOReturnNotReady;
+    else if (!miniScanoutFenceIssued(fence, annibale_gpu_last())) status = kIOReturnBadArgument;
+    else if (!gpuWait(fence, milliseconds)) status = kIOReturnTimeout;
+    else if (surface->drawn != fence) status = kIOReturnBusy;
+    else *completed = fence;
+    IOLockUnlock(gGPULock);
+    return status;
+}
+
 /* The processor governor's tick (annibale_cpufreq.c): lower an idle GPU's speed vote, never waiting for the lock. */
 extern "C" void
 AnnibaleGPUIdleSpeed(void)

@@ -49,6 +49,7 @@ micros(uint64_t absolute)
 }
 
 #include "MiniFramebufferFlip.inc"
+#include "MiniFramebufferSongyuanDPU.inc"
 
 extern "C" void annibale_tl(const char * format, ...) __printflike(1, 2);
 extern "C" int cpu_number(void);
@@ -157,6 +158,7 @@ static TUNABLE(uint32_t, gDiff, "fb_diff", 0);
  * nearest neighbour while frames come, bilinear once they stop (MiniFramebufferPacing.inc).
  */
 static TUNABLE(uint32_t, gFilter, "fb_filter", 1);
+static TUNABLE(uint32_t, gScanoutFence, "songyuan_scanout_fence", 0);
 static TUNABLE(uint32_t, gRefreshHz, "fb_hz", kFBRefreshHz);
 static TUNABLE(uint32_t, gOnTheBeat, "fb_beat", 1);
 /*
@@ -525,6 +527,7 @@ IOMobileFramebuffer::start(IOService * provider)
 	fPanelWidth = vinfo.v_width;
 	fPanelHeight = vinfo.v_height;
 	fRowBytes = vinfo.v_rowbytes;
+	songyuanDpuProbe(vinfo.v_physaddr, fRowBytes, fPanelHeight);
 	flip_start(vinfo.v_physaddr, fBase, fRowBytes * fPanelHeight, fPanelHeight);
 	fWidth = gFBWidth ? gFBWidth : fPanelWidth;
 	fHeight = gFBHeight ? gFBHeight : fPanelHeight;
@@ -748,6 +751,21 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 
 	bool unfinished = false, gpu_up = true;
 
+    /* Strict native hand-off candidate. Keep the current panel frame on any
+     * unfinished/changed offer; never show partially rendered GPU memory. */
+    if (gScanoutFence) {
+        bool rejected = false;
+        for (unsigned layer=0;layer<SWAP_LAYERS;layer++) {
+            MiniIOSurface *surface=surfaces[layer];
+            if (surface == NULL || surface->drawn == 0) continue;
+            uint32_t completed=0;
+            if (MiniIOSurfacePrepareScanout(surface, 20, &completed) != kIOReturnSuccess) rejected=true;
+        }
+        if (rejected) {
+            IOLockLock(fSwapLock);fStatLost++;finishSwapLocked();IOLockUnlock(fSwapLock);
+            return;
+        }
+    }
 	/* (MiniIOSurfaceDrawn() answers at once when the GPU has stopped: only a working one is waited for) */
 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
 		if (surfaces[layer] != NULL && !MiniIOSurfaceDrawn(surfaces[layer], SWAP_GPU_MS)) {
