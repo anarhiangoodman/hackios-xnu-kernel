@@ -861,6 +861,10 @@ loader_return(void)
 	annibale_torch_quiesce();       /* or the other phone's, lit on its PMIC's flash module */
 #endif
 	bool display_quiesced = cpus_stopped;
+#ifdef SONGYUAN_PORT
+	extern bool songyuan_dpu_return_safe(void);
+	display_quiesced = cpus_stopped && songyuan_dpu_return_safe();
+#endif
 #ifndef SONGYUAN_PORT
 	if (cpus_stopped) {
 		if (annibale_halting_poweroff) {

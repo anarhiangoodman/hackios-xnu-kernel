@@ -25,6 +25,8 @@
 #include <sys/sysctl.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
+#include <vm/vm_kern.h>
+#include <vm/pmap.h>
 
 extern "C" {
 #include <console/video_console.h>
@@ -50,6 +52,7 @@ micros(uint64_t absolute)
 
 #include "MiniFramebufferFlip.inc"
 #include "MiniFramebufferSongyuanDPU.inc"
+#include "MiniFramebufferSongyuanScanout.inc"
 
 extern "C" void annibale_tl(const char * format, ...) __printflike(1, 2);
 extern "C" int cpu_number(void);
@@ -527,7 +530,7 @@ IOMobileFramebuffer::start(IOService * provider)
 	fPanelWidth = vinfo.v_width;
 	fPanelHeight = vinfo.v_height;
 	fRowBytes = vinfo.v_rowbytes;
-	songyuanDpuProbe(vinfo.v_physaddr, fRowBytes, fPanelHeight);
+	songyuanDpuProbe(vinfo.v_physaddr, fRowBytes, fPanelHeight, gSongyuanScanout != 0);
 	flip_start(vinfo.v_physaddr, fBase, fRowBytes * fPanelHeight, fPanelHeight);
 	fWidth = gFBWidth ? gFBWidth : fPanelWidth;
 	fHeight = gFBHeight ? gFBHeight : fPanelHeight;
@@ -750,6 +753,48 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	uint32_t swap_id = swapWord(swap, SWAP_ID);
 
 	bool unfinished = false, gpu_up = true;
+
+    if (gSongyuanScanout) {
+        MiniIOSurface *surface = surfaces[0];
+        const int32_t full[] = {0, 0, (int32_t)fWidth, (int32_t)fHeight};
+        bool eligible = surface && surface->info.width == fWidth && surface->info.height == fHeight &&
+            surface->info.pixelFormat == FOURCC('B', 'G', 'R', 'A') && surface->info.bytesPerElement == 4 &&
+            surface->info.planeCount == 0 && !surface->shared()->tiled && (set & 1) &&
+            swapWord(swap, SWAP_SURFACE(0)) == surface->sid &&
+            !memcmp(swap + SWAP_SOURCE(0), full, sizeof(full)) &&
+            !memcmp(swap + SWAP_DEST(0), full, sizeof(full));
+        for (unsigned layer = 1; layer < SWAP_LAYERS; layer++)
+            eligible = eligible && !swapWord(swap, SWAP_SURFACE(layer));
+        uint32_t completed = 0;
+        eligible = eligible && MiniIOSurfacePrepareScanout(surface, 20, &completed) == kIOReturnSuccess;
+
+        IOLockLock(fLock);
+        bool presented = eligible && !flip.ready && !fPowerOffRequested &&
+            songyuanDpuEnable(vinfo.v_physaddr, fRowBytes, fPanelHeight) &&
+            __atomic_load_n(&surface->drawn, __ATOMIC_ACQUIRE) == completed &&
+            songyuanDpuPresent(surface, fPanelWidth, fPanelHeight);
+        bool canCopy = !presented && songyuanDpuFallback();
+        if (presented) {
+            if (!fGraphics) {
+                fGraphics = true;
+                PE_initialize_console(NULL, kPEGraphicsMode);
+            }
+            fRowHashRows = 0;
+            fSwapsShown++;
+            fLayersShown = 1;
+            fLastFrame = mach_absolute_time();
+            fLastFrameRefresh = syScan.frame;
+            annibale_frames_shown = fSwapsShown;
+        }
+        IOLockUnlock(fLock);
+        if (!canCopy) {
+            IOLockLock(fSwapLock);
+            if (!presented) fStatLost++;
+            finishSwapLocked();
+            IOLockUnlock(fSwapLock);
+            return;
+        }
+    }
 
     /* Strict native hand-off candidate. Keep the current panel frame on any
      * unfinished/changed offer; never show partially rendered GPU memory. */

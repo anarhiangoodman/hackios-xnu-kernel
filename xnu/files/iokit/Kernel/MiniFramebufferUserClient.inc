@@ -257,6 +257,12 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 	case kFBMethodRequestPowerChange:
 		if (args->scalarInputCount == 1 && in[0] <= 1) {
 			annibale_touch_display_power(in[0] == 1);
+			if (gSongyuanScanout) {
+				IOLockLock(fOwner->fLock);
+				fOwner->fPowerOffRequested = in[0] == 0;
+				if (in[0] == 0) (void)songyuanDpuFallback();
+				IOLockUnlock(fOwner->fLock);
+			}
 		}
 		if (gFBIdleProbe != 0 && args->scalarInputCount == 1 && in[0] <= 1) {
 			IOLockLock(fOwner->fLock);

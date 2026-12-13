@@ -38,9 +38,9 @@ static uint32_t syDisplayRead(uint32_t offset)
     if (!syDisplaySmmu || offset > 0x100000u - 4 || (offset & 3)) return 0;
     return *(volatile uint32_t *)(syDisplaySmmu + offset);
 }
-static void songyuanDpuProbe(uint64_t fb, uint32_t stride, uint32_t height)
+static void songyuanDpuProbe(uint64_t fb, uint32_t stride, uint32_t height, bool force = false)
 {
-    if (!gSongyuanDPUProbe || syDpuProbed) return;
+    if ((!gSongyuanDPUProbe && !force) || syDpuProbed) return;
     syDpuProbed = true;
     syDpu = ml_io_map(SY_DPU_PHYS, SY_DPU_BYTES);
     if (!syDpu) { IOLog("songyuan DPU: read-only mapping failed\n"); return; }
