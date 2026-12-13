@@ -12,6 +12,18 @@ static bool syDpuProbed;
 #define SY_DPU_BYTES 0x1c8800u
 #define SY_DPU_CTL(n) (0x20000u + 0x1000u * (n))
 #define SY_DPU_INTF(n) (0x18e000u + 0x1000u * (n))
+/* DPU v13 source registers are relative to REC0/REC1. The SSPP-wide
+ * offsets from DPU v12 refer to different registers on this controller. */
+#define SY_REC_FORMAT 0x00u
+#define SY_REC_UNPACK 0x04u
+#define SY_REC_OP_MODE 0x08u
+#define SY_REC_SRC_SIZE 0x14u
+#define SY_REC_SRC_XY 0x18u
+#define SY_REC_OUT_SIZE 0x1cu
+#define SY_REC_OUT_XY 0x20u
+#define SY_REC_ADDR 0x4cu
+#define SY_REC_STRIDE 0x5cu
+#define SY_REC_CURRENT 0x64u
 static const uint32_t syDpuPipe[] = {
     0x2c000,0x35000,0x3e000,0x47000,0x98000,
     0xa1000,0xaa000,0xb3000,0xbc000,0xc5000
@@ -44,13 +56,22 @@ static void songyuanDpuProbe(uint64_t fb, uint32_t stride, uint32_t height)
         syDpuCtlMask |= 1u<<n;
         IOLog("songyuan DPU: ctl%u intf=%x fetch=%x flush=%x\n",n,intf,fetch,syDpuRead(ctl+0x18));
     }
-    for (unsigned n=0;n<10;n++) for (unsigned rec=0;rec<2;rec++) {
-        uint32_t base=syDpuPipe[n]+(rec?0x3000:0x1000);
-        uint32_t addr=syDpuRead(base+0x4c),pitch=syDpuRead(base+0x5c);
-        if (addr < fb || (uint64_t)addr-fb >= (uint64_t)stride*height) continue;
-        syDpuPipeMask |= 1u<<n;
-        IOLog("songyuan DPU: pipe%u rec%u addr=%x current=%x pitch=%x src=%x dst=%x format=%x\n",
-            n,rec,addr,syDpuRead(base+0x64),pitch,syDpuRead(base+0x14),syDpuRead(base+0x1c),syDpuRead(syDpuPipe[n]+0x34));
+    for (unsigned n = 0; n < sizeof(syDpuPipe) / sizeof(syDpuPipe[0]); n++) {
+        for (unsigned rec = 0; rec < 2; rec++) {
+            const uint32_t base = syDpuPipe[n] + (rec ? 0x3000u : 0x1000u);
+            const uint32_t addr = syDpuRead(base + SY_REC_ADDR);
+            if (addr < fb || (uint64_t)addr - fb >= (uint64_t)stride * height) {
+                continue;
+            }
+            syDpuPipeMask |= 1u << n;
+            IOLog("songyuan DPU: pipe%u rec%u addr=%x current=%x pitch=%x format=%x unpack=%x op=%x\n",
+                n, rec, addr, syDpuRead(base + SY_REC_CURRENT),
+                syDpuRead(base + SY_REC_STRIDE) & 0xffffu, syDpuRead(base + SY_REC_FORMAT),
+                syDpuRead(base + SY_REC_UNPACK), syDpuRead(base + SY_REC_OP_MODE));
+            IOLog("songyuan DPU: pipe%u rec%u src=%x xy=%x dst=%x xy=%x\n",
+                n, rec, syDpuRead(base + SY_REC_SRC_SIZE), syDpuRead(base + SY_REC_SRC_XY),
+                syDpuRead(base + SY_REC_OUT_SIZE), syDpuRead(base + SY_REC_OUT_XY));
+        }
     }
     /* This is the display's apps-smmu, never the GPU or UFS context. */
     syDisplaySmmu=ml_io_map(0x15000000ULL,0x100000);
