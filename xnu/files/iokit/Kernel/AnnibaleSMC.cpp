@@ -23,6 +23,7 @@
 #include <IOKit/IOKitKeys.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <libkern/OSByteOrder.h>
+#include <sys/sysctl.h>
 
 #define ANN_SMC_STRUCT_SIZE  0xA8
 #define ANN_SMC_STATUS_OFF   0x28
@@ -35,6 +36,23 @@ ann_smc_empty_status(uint8_t command)
 {
 	return command == 8 ? ANN_SMC_INDEX_END : ANN_SMC_KEY_NOTFOUND;
 }
+
+/* Live protocol counters, not a per-request console flood. The first candidate
+ * did not eliminate Powerlog CPU usage; distinguish malformed calls, commands
+ * and the exact termination response before changing the protocol again. */
+static uint32_t smcCalls, smcMalformed, smcIndices, smcMissing;
+static uint32_t smcLastSelector, smcLastCommand, smcInputBytes, smcOutputBytes;
+SYSCTL_DECL(_kern_annibale);
+static int smcReport SYSCTL_HANDLER_ARGS
+{
+    (void)oidp;(void)arg1;(void)arg2;
+    char text[256];
+    int n=snprintf(text,sizeof(text),"calls=%u malformed=%u index_end=%u missing=%u selector=%u command=%u in=%u out=%u",
+        smcCalls,smcMalformed,smcIndices,smcMissing,smcLastSelector,smcLastCommand,smcInputBytes,smcOutputBytes);
+    return SYSCTL_OUT(req,text,(size_t)n+1);
+}
+SYSCTL_PROC(_kern_annibale,OID_AUTO,smc_protocol,CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_LOCKED,
+    NULL,0,smcReport,"A","Empty SMC protocol diagnostics; no sensor data");
 
 class AppleSMCUserClient : public IOUserClient
 {
@@ -51,6 +69,9 @@ AppleSMCUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments 
     IOExternalMethodDispatch * dispatch, OSObject * target, void * reference)
 {
 	(void)dispatch; (void)target; (void)reference;
+    __atomic_fetch_add(&smcCalls,1u,__ATOMIC_RELAXED);
+    smcLastSelector=selector;smcInputBytes=(uint32_t)args->structureInputSize;
+    smcOutputBytes=(uint32_t)args->structureOutputSize;
 	switch (selector) {
 	case 0: /* kSMCUserClientOpen */
 	case 1: /* kSMCUserClientClose */
@@ -59,8 +80,12 @@ AppleSMCUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments 
 		if (args->structureInput == NULL || args->structureOutput == NULL ||
 		    args->structureInputSize != ANN_SMC_STRUCT_SIZE ||
 		    args->structureOutputSize < ANN_SMC_STRUCT_SIZE) {
+			__atomic_fetch_add(&smcMalformed,1u,__ATOMIC_RELAXED);
 			return kIOReturnBadArgument;
 		}
+		smcLastCommand=((const uint8_t *)args->structureInput)[ANN_SMC_COMMAND_OFF];
+        if (smcLastCommand==8) __atomic_fetch_add(&smcIndices,1u,__ATOMIC_RELAXED);
+        else __atomic_fetch_add(&smcMissing,1u,__ATOMIC_RELAXED);
 		memcpy(args->structureOutput, args->structureInput, ANN_SMC_STRUCT_SIZE);
 		((uint8_t *)args->structureOutput)[ANN_SMC_STATUS_OFF] =
 		    ann_smc_empty_status(((const uint8_t *)args->structureInput)[ANN_SMC_COMMAND_OFF]);
