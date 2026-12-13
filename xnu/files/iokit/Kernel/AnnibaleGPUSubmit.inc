@@ -254,11 +254,26 @@ AnnibaleGPUUserClient::submit(struct msm_gem_submit * request, struct gpu_io_sta
 			b->pushed = began;
 			annibale_gpu_to_memory(b->surface->kpixels, b->size);
 		} else if ((b->seen && gGPUCached) || OSDynamicCast(IOBufferMemoryDescriptor, b->memory) == NULL) {
+			b->pushed = began;
 			gpuPagesToMemory(b->memory, b->size, false);
 		} else {
 			continue;
 		}
 		gGPUStat.flushed += b->size;
+	}
+	if (!gGPUCoherent) {
+		uint32_t seenLive = 0;
+		for (uint32_t h = 0; h < GPU_BUFFERS && seenLive < fBufferCount; h++) {
+			struct gpu_buffer * b = &fBuffers[h];
+			if (b->memory == NULL) continue;
+			seenLive++;
+			if (b->surface == NULL && b->pushed != began &&
+			    OSDynamicCast(IOBufferMemoryDescriptor, b->memory) == NULL) {
+				b->pushed = began;
+				gpuPagesToMemory(b->memory, b->size, false);
+				gGPUStat.flushed += b->size;
+			}
+		}
 	}
 	annibale_gpu_to_memory(NULL, 0);                 /* (and what was written last is in memory: a barrier) */
 	gGPUStat.flushing += mach_absolute_time() - began;

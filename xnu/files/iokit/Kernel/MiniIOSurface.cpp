@@ -973,6 +973,7 @@ class IOSurfaceRootUserClient : public IOUserClient
 	struct minisurf_client_ref * addRef(MiniIOSurface * surface, IOReturn * error);
 	IOReturn methodSurfaceNotify(IOExternalMethodArguments * args, bool add);
 	static void deliverZeroUses(void);
+	friend void MiniIOSurfaceSetInUse(MiniIOSurface *, bool);
 	void closeSurfaceRefs(void);
 	void dropRef(struct minisurf_client_ref * ref);
 	IOReturn returnSurface(struct minisurf_client_ref * ref, bool known, IOExternalMethodArguments * args);
@@ -1187,6 +1188,24 @@ IOSurfaceRootUserClient::dropRef(struct minisurf_client_ref * ref)
 #include "MiniIOSurfaceSharedEvent.inc"
 
 #include "MiniIOSurfaceUserClient.inc"
+
+void
+MiniIOSurfaceSetInUse(MiniIOSurface * surface, bool inUse)
+{
+    if (surface == NULL || gSurfaceLock == NULL) {
+        return;
+    }
+    lockSurfaceRefs();
+    if (inUse) {
+        changeSurfaceUse(surface, 0, 1);
+    } else if (surface->useCount[0] > 0) {
+        changeSurfaceUse(surface, 0, -1);
+    }
+    if (!inUse && gZeroHead != NULL) {
+        IOSurfaceRootUserClient::deliverZeroUses();
+    }
+    IOLockUnlock(gSurfaceLock);
+}
 
 /* Physical page export shared by native display import backends. The caller's
  * MiniIOSurfaceCopy reference pins memory/client/backing until scanout retirement.

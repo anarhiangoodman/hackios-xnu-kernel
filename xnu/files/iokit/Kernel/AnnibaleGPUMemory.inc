@@ -1020,6 +1020,10 @@ AnnibaleGPUUserClient::memoryBuffer(struct annibale_memory * request, struct gpu
 	uint32_t flags = 0;
 	IOReturn ret;
 
+	/* Non-coherent host-memory import requires explicit CPU cache maintenance (pad bit 0). */
+	if (!gGPUCoherent && !(request->pad & 1u)) {
+		return kIOReturnUnsupported;
+	}
 	if (request->size == 0 || request->size > GPU_BUFFER_MAX || ((request->address | request->size) & 4095) != 0) {
 		return kIOReturnBadArgument;
 	}
@@ -1059,6 +1063,10 @@ AnnibaleGPUUserClient::memoryBuffer(struct annibale_memory * request, struct gpu
 	if (b == NULL) {
 		memory->release();
 		return error;
+	}
+	if (!gGPUCoherent) {
+		gpuPagesToMemory(memory, request->size, false);
+		annibale_gpu_to_memory(NULL, 0);
 	}
 	return kIOReturnSuccess;
 }

@@ -114,6 +114,17 @@ songyuanClearSlot(unsigned slot)
     syScan.pageCount[slot] = 0;
 }
 
+static void
+songyuanReleaseSlot(unsigned slot)
+{
+    songyuanClearSlot(slot);
+    if (syScan.held[slot]) {
+        MiniIOSurfaceSetInUse(syScan.held[slot], false);
+        MiniIOSurfaceDrop(syScan.held[slot]);
+        syScan.held[slot] = nullptr;
+    }
+}
+
 static bool
 songyuanDpuRetirePrevious(bool dropOld)
 {
@@ -127,10 +138,7 @@ songyuanDpuRetirePrevious(bool dropOld)
     syScan.latching = false;
     syScan.frame = syDpuRead(SY_DPU_INTF(1) + 0xac);
     if (dropOld) {
-        unsigned prev = syScan.activeSlot ^ 1;
-        songyuanClearSlot(prev);
-        MiniIOSurfaceDrop(syScan.held[prev]);
-        syScan.held[prev] = nullptr;
+        songyuanReleaseSlot(syScan.activeSlot ^ 1);
     }
     return true;
 }
@@ -169,11 +177,8 @@ songyuanDpuShowPanel()
         syScan.poisoned = true;
         return false;
     }
-    for (unsigned i = 0; i < 2; i++) {
-        songyuanClearSlot(i);
-        MiniIOSurfaceDrop(syScan.held[i]);
-        syScan.held[i] = nullptr;
-    }
+    for (unsigned i = 0; i < 2; i++)
+        songyuanReleaseSlot(i);
     return true;
 }
 
@@ -349,27 +354,24 @@ songyuanDpuPresent(MiniIOSurface *surface, uint32_t width, uint32_t height)
 
     unsigned slot = syScan.activeSlot ^ 1;
     uint32_t address = sySlots[slot];
-    songyuanClearSlot(slot);
+    songyuanReleaseSlot(slot);
     syScan.held[slot] = MiniIOSurfaceCopy(surface->sid);
     if (syScan.held[slot] != surface) {
         MiniIOSurfaceDrop(syScan.held[slot]);
         syScan.held[slot] = nullptr;
         return false;
     }
+    MiniIOSurfaceSetInUse(surface, true);
     for (unsigned i = 0; i < pageCount; i++) {
         if (!songyuanDisplayMapPage(address + i * 4096, syScan.pages[i])) {
             syScan.pageCount[slot] = i;
-            songyuanClearSlot(slot);
-            MiniIOSurfaceDrop(syScan.held[slot]);
-            syScan.held[slot] = nullptr;
+            songyuanReleaseSlot(slot);
             return false;
         }
     }
     syScan.pageCount[slot] = pageCount;
     if (!songyuanDisplayTlbSync()) {
-        songyuanClearSlot(slot);
-        MiniIOSurfaceDrop(syScan.held[slot]);
-        syScan.held[slot] = nullptr;
+        songyuanReleaseSlot(slot);
         return false;
     }
 
@@ -404,10 +406,7 @@ songyuanDpuPresent(MiniIOSurface *surface, uint32_t width, uint32_t height)
     syScan.frame = syDpuRead(SY_DPU_INTF(1) + 0xac);
     if (++syScan.shown == 1)
         IOLog("songyuan scanout: first IOSurface latched on both VIGs, frame=%u\n", syScan.frame);
-    slot ^= 1;
-    songyuanClearSlot(slot);
-    MiniIOSurfaceDrop(syScan.held[slot]);
-    syScan.held[slot] = nullptr;
+    songyuanReleaseSlot(slot ^ 1);
     return true;
 }
 
@@ -419,11 +418,8 @@ songyuanDpuFallback()
         syScan.poisoned = true;
         return false;
     }
-    for (unsigned i = 0; i < 2; i++) {
-        songyuanClearSlot(i);
-        MiniIOSurfaceDrop(syScan.held[i]);
-        syScan.held[i] = nullptr;
-    }
+    for (unsigned i = 0; i < 2; i++)
+        songyuanReleaseSlot(i);
     return true;
 }
 

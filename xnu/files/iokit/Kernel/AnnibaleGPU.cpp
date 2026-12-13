@@ -405,12 +405,15 @@ MiniIOSurfacePrepareScanout(MiniIOSurface *surface, uint64_t milliseconds, uint3
     if (surface == NULL || gGPULock == NULL || milliseconds > 100) return kIOReturnBadArgument;
     IOLockLock(gGPULock);
     uint32_t fence = surface->drawn;
+    uint32_t last = annibale_gpu_last();
+    bool tracked = (fence != 0);
+    if (!tracked) fence = last;
     IOReturn status = kIOReturnSuccess;
     if (gGPUReported || !annibale_gpu_ready()) status = kIOReturnNotReady;
-    else if (!miniScanoutFenceIssued(fence, annibale_gpu_last())) status = kIOReturnBadArgument;
-    else if (!gpuWait(fence, milliseconds)) status = kIOReturnTimeout;
-    else if (surface->drawn != fence) status = kIOReturnBusy;
-    else *completed = fence;
+    else if (fence != 0 && !miniScanoutFenceIssued(fence, last)) status = kIOReturnBadArgument;
+    else if (fence != 0 && !gpuWait(fence, milliseconds)) status = kIOReturnTimeout;
+    else if (tracked && surface->drawn != fence) status = kIOReturnBusy;
+    else *completed = tracked ? fence : 0;
     IOLockUnlock(gGPULock);
     return status;
 }

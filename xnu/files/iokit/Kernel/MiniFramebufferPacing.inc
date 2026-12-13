@@ -91,6 +91,9 @@ drop_surfaces(MiniIOSurface ** surfaces)
 {
 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
 		if (surfaces[layer] != NULL) {
+			if (gSongyuanScanout) {
+				MiniIOSurfaceSetInUse(surfaces[layer], false);
+			}
 			MiniIOSurfaceDrop(surfaces[layer]);
 			surfaces[layer] = NULL;
 		}

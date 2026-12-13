@@ -681,6 +681,9 @@ IOMobileFramebuffer::present(const uint8_t * swap)
 		uint32_t sid = swapWord(swap, SWAP_SURFACE(layer));
 
 		fSwapSurfaces[slot][layer] = sid != 0 ? MiniIOSurfaceCopy(sid) : NULL;
+		if (gSongyuanScanout && fSwapSurfaces[slot][layer] != NULL) {
+			MiniIOSurfaceSetInUse(fSwapSurfaces[slot][layer], true);
+		}
 	}
 	fSwapsWaiting++;
 	IOLockWakeup(fSwapLock, fSwap, true);

@@ -149,6 +149,7 @@ bool            MiniIOSurfaceGPUStopped(void);
 /* Caller retains the surface through hardware retirement; never publishes an unfinished/future fence. */
 IOReturn        MiniIOSurfacePrepareScanout(MiniIOSurface *surface, uint64_t milliseconds, uint32_t *completed);
 MiniIOSurface * MiniIOSurfaceCreateSimple(uint32_t width, uint32_t height, uint32_t pixelFormat);
+void            MiniIOSurfaceSetInUse(MiniIOSurface * surface, bool inUse);
 void            MiniIOSurfaceDrop(MiniIOSurface * surface);
 /* A Mach send right for the surface in the task (what IOSurfaceCreateMachPort gives); 0 on failure. */
 mach_port_name_t MiniIOSurfaceMakeSendRight(task_t task, MiniIOSurface * surface);
