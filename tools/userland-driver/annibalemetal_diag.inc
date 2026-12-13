@@ -51,6 +51,45 @@ rw_runtime_env(void)
 	}
 }
 
+/* The stock PosterBoard compositor samples ordinary colour intermediates that
+ * some private QuartzCore descriptors omit ShaderRead from. Request a sampler
+ * binding at allocation; keep the descriptor's reported usage and the normal
+ * AIR validation. Memoryless and framebuffer-only targets cannot be sampled. */
+static void
+rw_poster_sampleable_texture(MTLTextureDescriptor *descriptor, struct rwa_texture_shape *shape)
+{
+	const char *process = getprogname();
+	if (!process || strcmp(process, "PosterBoard") || !shape->usage ||
+	    (shape->usage & MTLTextureUsageShaderRead) ||
+	    shape->type != MTLTextureType2D || shape->sample_count != 1 ||
+	    descriptor.storageMode == MTLStorageModeMemoryless)
+		return;
+
+	SEL framebufferOnly = sel_registerName("framebufferOnly");
+	if ([descriptor respondsToSelector:framebufferOnly] &&
+	    ((BOOL (*)(id, SEL))objc_msgSend)(descriptor, framebufferOnly))
+		return;
+
+	switch (shape->pixel_format) {
+	case MTLPixelFormatRGBA8Unorm:
+	case MTLPixelFormatRGBA8Unorm_sRGB:
+	case MTLPixelFormatBGRA8Unorm:
+	case MTLPixelFormatBGRA8Unorm_sRGB:
+	case MTLPixelFormatRGB10A2Unorm:
+	case MTLPixelFormatBGR10A2Unorm:
+	case MTLPixelFormatRGBA16Float:
+		break;
+	default:
+		return;
+	}
+
+	shape->usage |= MTLTextureUsageShaderRead;
+	static atomic_uint promoted;
+	if (atomic_fetch_add_explicit(&promoted, 1, memory_order_relaxed) < 8)
+		rw_print("PosterBoard texture: added sampler binding for format %u, %ux%u, usage %#x\n",
+		    shape->pixel_format, shape->width, shape->height, shape->usage);
+}
+
 /*
  * ANNIBALE_SYNC_DRAWS=1 (package.py SYNC_JOBS): every draw is flushed and waited for before the
  * next one is recorded. A GPU hang closes submissions for the rest of the boot and the kernel names

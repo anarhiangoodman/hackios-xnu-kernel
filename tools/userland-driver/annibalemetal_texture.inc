@@ -613,7 +613,9 @@ region_words_suspect(const void *texture, const uint64_t *word, const void *byte
 		rw_print("texture over buffer %u: format %u %ux%u, %lu bytes a row at offset %lu\n",
 			 said++, shape.pixel_format, shape.width, shape.height,
 			 (unsigned long)bytesPerRow, (unsigned long)offset);
-	texture = mesa.texture_from_buffer([_owner mesaDevice], &shape, _mesa, offset,
+	struct rwa_texture_shape made_shape = shape;
+	rw_poster_sampleable_texture(descriptor, &made_shape);
+	texture = mesa.texture_from_buffer([_owner mesaDevice], &made_shape, _mesa, offset,
 					   (unsigned)bytesPerRow, why, sizeof(why));
 	if (__builtin_expect(rw_g32_probe_limit() != 0, 0)) {
 		rw_g32_probe_buf_tex(&shape, [self contents], (size_t)[self length],
@@ -879,7 +881,9 @@ rw_surface_through_copy(AnnibaleMetalDevice *device, MTLTextureDescriptor *d, vo
 			rw_print("surface plane %lu copy allocation failed\n", (unsigned long)p);
 		return copy;
 	}
-	texture = ann_texture_for_surface(_mesa, &took, p, (const struct ann_texture_shape *)&shape,
+	struct rwa_texture_shape made_shape = shape;
+	rw_poster_sampleable_texture(d, &made_shape);
+	texture = ann_texture_for_surface(_mesa, &took, p, (const struct ann_texture_shape *)&made_shape,
 					 &client_memory, why, sizeof(why));
 	if (texture == NULL && client_memory) {
 		copy = rw_surface_through_copy(self, d, s, p, &took, allocation_base);

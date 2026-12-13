@@ -696,6 +696,7 @@ rw_image_uuid(const void *addr, char *out, size_t out_size)
 		.usage = (unsigned)[descriptor usage],
 	};
 	struct rwa_texture_shape made = shape;   /* rw_one_sample */
+	rw_poster_sampleable_texture(descriptor, &made);
 
 	if (rw_one_sample() && made.sample_count > 1) {
 		made.sample_count = 1;
