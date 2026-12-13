@@ -1187,3 +1187,34 @@ IOSurfaceRootUserClient::dropRef(struct minisurf_client_ref * ref)
 #include "MiniIOSurfaceSharedEvent.inc"
 
 #include "MiniIOSurfaceUserClient.inc"
+
+/* Physical page export shared by native display import backends. The caller's
+ * MiniIOSurfaceCopy reference pins memory/client/backing until scanout retirement.
+ * A failure publishes no page count; nothing is installed in an SMMU here. */
+#include "MiniScanoutPages.h"
+IOReturn
+MiniIOSurfaceScanoutPages(MiniIOSurface *surface, uint64_t *pages, uint32_t capacity, uint32_t *count)
+{
+    if (!count) return kIOReturnBadArgument;
+    *count=0;
+    if (!surface || !pages || !capacity || capacity>4096) return kIOReturnBadArgument;
+    IOMemoryDescriptor *memory=surface->backing ? surface->backing :
+        surface->client ? surface->client : surface->memory;
+    if (!memory) return kIOReturnNotReady;
+    uint64_t offset=surface->backing ? surface->backingOffset : surface->client ? 0 : PAGE_SIZE;
+    uint64_t bytes=surface->info.allocSize;
+    if (surface->info.offset || bytes>UINT64_MAX-4095u) return kIOReturnUnsupported;
+    bytes=(bytes+4095u)&~4095ULL;
+    uint32_t n=0;
+    if (!miniScanoutPageRange(offset,bytes,memory->getLength(),capacity,&n)) return kIOReturnBadArgument;
+    for (uint32_t i=0;i<n;i++) {
+        IOByteCount length=0;
+        uint64_t pa=memory->getPhysicalSegment(offset+(uint64_t)i*4096u,&length,kIOMemoryMapperNone);
+        if (!miniScanoutPhysicalPage(pa,length)) {
+            bzero(pages,(size_t)i*sizeof(*pages));return kIOReturnVMError;
+        }
+        pages[i]=pa;
+    }
+    *count=n;
+    return kIOReturnSuccess;
+}

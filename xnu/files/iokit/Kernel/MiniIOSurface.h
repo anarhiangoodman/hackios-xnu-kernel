@@ -120,6 +120,8 @@ public:
  * A surface found or made here is held until MiniIOSurfaceDrop().
  */
 MiniIOSurface * MiniIOSurfaceCopy(uint32_t sid);
+/* 4 KiB page export for a held surface; no hardware mapping or pixel copy. */
+IOReturn MiniIOSurfaceScanoutPages(MiniIOSurface *surface, uint64_t *pages, uint32_t capacity, uint32_t *count);
 /* Events for MiniIOSurfaceProbe(), indexed in MiniIOSurface::probeCount. */
 #define MINISURF_PROBE_CREATE   0
 #define MINISURF_PROBE_LOCK     1
