@@ -325,12 +325,12 @@ static uint64_t
 apfs_wio_drain(struct apfs_mount *am, int *err_out)
 {
 	struct apfs_wmount *wm = am->am_w;
-	uint64_t deadline, total_deadline, free = 0, gone, completed;
+	uint64_t deadline, total_deadline, free = 0, gone, completed, entry_completed;
 	if (err_out != NULL) *err_out = 0;
 	clock_interval_to_deadline(APFS_WDRAIN_MS, NSEC_PER_MSEC, &deadline);
 	clock_interval_to_deadline(APFS_WDRAIN_TOTAL_MS, NSEC_PER_MSEC, &total_deadline);
 	lck_spin_lock(&wm->wm_spin);
-	completed = wm->wm_io_completed;
+	completed = entry_completed = wm->wm_io_completed;
 	wm->wm_waiting++;
 	while (wm->wm_nmap > 0 || wm->wm_io > 0) {
 		uint64_t now = mach_absolute_time();
@@ -339,6 +339,9 @@ apfs_wio_drain(struct apfs_mount *am, int *err_out)
 			clock_interval_to_deadline(APFS_WDRAIN_MS, NSEC_PER_MSEC, &deadline);
 		}
 		if (wm->wm_io_error || now >= deadline || now >= total_deadline) {
+			printf("apfs: drain owner: pid=%d tid=%llu waiters=%u progress_at_entry=%llu progress_now=%llu\n",
+			    proc_pid(current_proc()),(unsigned long long)thread_tid(current_thread()),
+			    wm->wm_waiting,(unsigned long long)entry_completed,(unsigned long long)wm->wm_io_completed);
 			printf("apfs: drain: %u mappings, %u writes, completed %llu, error %d (%s)\n",
 			    wm->wm_nmap, wm->wm_io, completed, wm->wm_io_error,
 			    wm->wm_io_error ? "I/O error" : now >= total_deadline ? "traffic deadline" : "no I/O progress");
