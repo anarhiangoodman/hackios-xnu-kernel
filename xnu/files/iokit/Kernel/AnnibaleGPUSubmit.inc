@@ -253,7 +253,7 @@ AnnibaleGPUUserClient::submit(struct msm_gem_submit * request, struct gpu_io_sta
 			b->seed = seed;
 			b->pushed = began;
 			annibale_gpu_to_memory(b->surface->kpixels, b->size);
-		} else if (b->seen && gGPUCached) {
+		} else if ((b->seen && gGPUCached) || OSDynamicCast(IOBufferMemoryDescriptor, b->memory) == NULL) {
 			gpuPagesToMemory(b->memory, b->size, false);
 		} else {
 			continue;

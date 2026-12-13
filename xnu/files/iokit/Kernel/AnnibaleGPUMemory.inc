@@ -1020,9 +1020,6 @@ AnnibaleGPUUserClient::memoryBuffer(struct annibale_memory * request, struct gpu
 	uint32_t flags = 0;
 	IOReturn ret;
 
-	if (!gGPUCoherent) {
-		return kIOReturnUnsupported;
-	}
 	if (request->size == 0 || request->size > GPU_BUFFER_MAX || ((request->address | request->size) & 4095) != 0) {
 		return kIOReturnBadArgument;
 	}
