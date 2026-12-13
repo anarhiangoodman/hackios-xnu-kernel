@@ -158,6 +158,8 @@ songyuanDpuEnable(uint64_t panel, uint32_t stride, uint32_t height)
         stride != 4800 || height != 2608 || panel > UINT32_MAX || (panel & 4095u) ||
         panel < sySlots[1] + (16u << 20) || syDpuRead(SY_DPU_CTL(0) + 0xf4) != 2 ||
         syDpuRead(SY_DPU_CTL(0) + 0xfc) != 0x30000 || syDpuRead(SY_DPU_CTL(0) + 0x18)) {
+        IOLog("songyuan scanout: refused step=1 ver=%x ctl=%x pipe=%x panel=%llx flush=%x\n",
+            syDpuVersion, syDpuCtlMask, syDpuPipeMask, panel, syDpuRead(SY_DPU_CTL(0) + 0x18));
         syScan.refused = true;
         return false;
     }
@@ -165,11 +167,13 @@ songyuanDpuEnable(uint64_t panel, uint32_t stride, uint32_t height)
         uint32_t base = syDpuPipe[pipe];
         uint32_t rec = base + 0x1000, sourceSize = (2608u << 16) | 600u;
         if (syDpuRead(rec + SY_REC_ADDR) != panel || syDpuRead(rec + SY_REC_CURRENT) != panel ||
-            syDpuRead(rec + SY_REC_STRIDE) != stride || syDpuRead(rec + SY_REC_FORMAT) != 0x237ff ||
+            (syDpuRead(rec + SY_REC_STRIDE) & 0xffffu) != stride || syDpuRead(rec + SY_REC_FORMAT) != 0x237ff ||
             syDpuRead(rec + SY_REC_UNPACK) != 0x3020001 || syDpuRead(rec + SY_REC_OP_MODE) != 0 ||
             syDpuRead(rec + SY_REC_SRC_SIZE) != sourceSize || syDpuRead(rec + SY_REC_OUT_SIZE) != sourceSize ||
             syDpuRead(rec + SY_REC_SRC_XY) != pipe * 600 || syDpuRead(rec + SY_REC_OUT_XY) != pipe * 600 ||
             syDpuRead(base + 0x3000 + SY_REC_ADDR) != 0) {
+            IOLog("songyuan scanout: refused step=2 pipe=%u stride=%x fmt=%x rec1=%x\n",
+                pipe, syDpuRead(rec + SY_REC_STRIDE), syDpuRead(rec + SY_REC_FORMAT), syDpuRead(base + 0x3000 + SY_REC_ADDR));
             syScan.refused = true;
             return false;
         }
@@ -187,20 +191,25 @@ songyuanDpuEnable(uint64_t panel, uint32_t stride, uint32_t height)
         uint32_t route = syDisplayRead(0xc00 + 4 * slot);
         if ((smr & 0x80000000u) && !(route & 0x30000u) && (route & 0xffu) == 2) {
             if (smr != 0x80020800u || route != 2) {
+                IOLog("songyuan scanout: refused step=3 slot=%u smr=%x route=%x\n", slot, smr, route);
                 syScan.refused = true;
                 return false;
             }
             matches++;
         }
     }
-    if (matches != 1 || (id1 & 0xffu) <= 2 || ((id1 >> 16) & 0xffu) > 2 ||
-        ((id2 >> 4) & 15u) < 2) {
+    uint32_t oas = (id2 >> 4) & 15u;
+    if (matches != 1 || (id1 & 0xffu) <= 2 || ((id1 >> 16) & 0xffu) > 2 || oas < 1) {
+        IOLog("songyuan scanout: refused step=4 matches=%u id1=%x id2=%x\n", matches, id1, id2);
         syScan.refused = true;
         return false;
     }
+    uint32_t outBits = (oas >= 2) ? 40u : 36u;
+    uint32_t tcrPs = (oas >= 2) ? (2u << 16) : (1u << 16);
     uint32_t cb = (pages + 2) * page, global = page + 8;
     if (cb > 0x100000u - 0x1000u || syDisplayRead(cb) != 0xe0u ||
         (syDisplayRead(cb + 0x58) & syFaultMask)) {
+        IOLog("songyuan scanout: refused step=5 cb=%x sctlr=%x fsr=%x\n", cb, syDisplayRead(cb), syDisplayRead(cb + 0x58));
         syScan.refused = true;
         return false;
     }
@@ -215,8 +224,8 @@ songyuanDpuEnable(uint64_t panel, uint32_t stride, uint32_t height)
         syScan.tables = (uint64_t *)va;
         syScan.tablesPA = kvtophys(va);
         syScan.nextTable = 1;
-        syScan.outputBits = 40;
-        if (!syScan.tablesPA || syScan.tablesPA >> 40) {
+        syScan.outputBits = outBits;
+        if (!syScan.tablesPA || (syScan.tablesPA >> outBits)) {
             syScan.refused = true;
             return false;
         }
@@ -237,12 +246,13 @@ songyuanDpuEnable(uint64_t panel, uint32_t stride, uint32_t height)
         syScan.contextState[i] = syDisplayRead(cb + syContextRegs[i]);
     syScan.owned = true;
 
+    uint32_t tcr = (2u << 30) | (1u << 23) | tcrPs | 0x2020u;
     songyuanDisplayWrite(cb, 0);
     songyuanDisplayWrite(cb + 4, 1);
     songyuanDisplayWrite(global + 0x800, 1);
     songyuanDisplayWrite(global, 0x1f300);
     songyuanDisplayWrite(cb + 0x10, (7u << 15) | (1u << 4) | 2);
-    songyuanDisplayWrite(cb + 0x30, (2u << 30) | (1u << 23) | 0x2020u);
+    songyuanDisplayWrite(cb + 0x30, tcr);
     songyuanDisplayWrite(cb + 0x20, (uint32_t)syScan.tablesPA);
     songyuanDisplayWrite(cb + 0x24, (syScan.tablesPA >> 32) | (1u << 16));
     songyuanDisplayWrite(cb + 0x28, 0);
@@ -252,7 +262,7 @@ songyuanDpuEnable(uint64_t panel, uint32_t stride, uint32_t height)
     bool ready = songyuanDisplayTlbSync() &&
         syDisplayRead(cb + 0x20) == (uint32_t)syScan.tablesPA &&
         syDisplayRead(cb + 0x24) == ((syScan.tablesPA >> 32) | (1u << 16)) &&
-        syDisplayRead(cb + 0x30) == ((2u << 30) | (1u << 23) | 0x2020u);
+        syDisplayRead(cb + 0x30) == tcr;
     if (ready) {
         uint32_t frame = syDpuRead(SY_DPU_INTF(1) + 0xac);
         songyuanDisplayWrite(cb, 0x1067);
