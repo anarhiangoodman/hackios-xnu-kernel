@@ -662,7 +662,8 @@ fb_command(char *cmd)
     if (str_eq(cmd,"reboot") && !live) { fb_reply("OKAY","");psci_reset_attempt();firmware_fault=1;return; }
     if (!(starts_with(cmd,"getvar:") || starts_with(cmd,"download:") || str_eq(cmd,"upload") ||
           str_eq(cmd,"oem run") || str_eq(cmd,"oem log") || str_eq(cmd,"oem screenshot") ||
-          str_eq(cmd,"oem stop") || starts_with(cmd,"oem sh "))) {
+          str_eq(cmd,"oem stop") || starts_with(cmd,"oem sh ") ||
+          (live && !firmware_fault && str_eq(cmd,"oem push")))) {
         fb_reply("FAIL","songyuan runtime: command not permitted");return;
     }
 #endif
