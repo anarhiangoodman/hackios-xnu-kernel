@@ -227,6 +227,8 @@ apfs_wremove(vnode_t dvp, vnode_t vp, struct componentname *cnp, bool dir)
 		if (!gone && id == an->an_id) {
 			apfs_node_refresh(am, an);
 			an->an_orphan = an->an_ino.nchildren == 0;
+		} else if (gone) {
+			apfs_wmap_drop(am, id, 0);
 		}
 		apfs_wdirty(am, true);
 	}

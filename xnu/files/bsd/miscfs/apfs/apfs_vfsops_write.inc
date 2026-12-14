@@ -315,6 +315,44 @@ apfs_wio_start(struct apfs_mount *am, buf_t bp)
 	return 0;
 }
 
+/* Drop unsent block mappings for file ID at or past FROM_OFF (rounded up to block size)
+ * when a file is truncated, unlinked, or reaped after VNOP_BLOCKMAP and before VNOP_STRATEGY. */
+void
+apfs_wmap_drop(struct apfs_mount *am, uint64_t id, uint64_t from_off)
+{
+	struct apfs_wmount *wm = am ? am->am_w : NULL;
+	if (wm == NULL) return;
+	uint64_t bs = wm->wm_bs ? wm->wm_bs : 4096;
+	uint64_t keep_off = from_off == 0 ? 0 : ((from_off + bs - 1) / bs) * bs;
+	bool changed = false;
+
+	lck_spin_lock(&wm->wm_spin);
+	for (uint32_t i = 0; i < wm->wm_nmap;) {
+		if (wm->wm_map[i].id != id) { i++; continue; }
+		uint64_t map_off = wm->wm_map[i].off;
+		uint64_t map_end_off = map_off + (wm->wm_map[i].end - wm->wm_map[i].addr) * bs;
+		if (map_off >= keep_off) {
+			wm->wm_map[i] = wm->wm_map[--wm->wm_nmap];
+			changed = true;
+		} else if (map_end_off > keep_off) {
+			uint64_t keep_blocks = (keep_off - map_off) / bs;
+			wm->wm_map[i].end = wm->wm_map[i].addr + keep_blocks;
+			wm->wm_map[i].left = keep_blocks;
+			changed = true;
+			i++;
+		} else {
+			i++;
+		}
+	}
+	if (changed) {
+		wakeup((caddr_t)&wm->wm_nmap);
+		if (wm->wm_nmap == 0 && wm->wm_waiting) {
+			wakeup((caddr_t)&wm->wm_io);
+		}
+	}
+	lck_spin_unlock(&wm->wm_spin);
+}
+
 /*
  * Before a checkpoint, with the exclusive lock held: every data write mapped so far is sent and
  * done. Every sleep releases the mount locks so producers and completions can advance.

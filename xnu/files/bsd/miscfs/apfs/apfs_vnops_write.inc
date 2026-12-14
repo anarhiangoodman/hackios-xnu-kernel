@@ -108,6 +108,9 @@ apfs_wresize(vnode_t vp, struct apfs_node *an, uint64_t size, int ioflag)
 		return error;
 	}
 	an->an_size = size;
+	if (size < old) {
+		apfs_wmap_drop(am, an->an_id, size);
+	}
 	if (size > old) {
 		off_t limit = MIN((off_t)round_page_64(old), (off_t)size);
 
@@ -759,6 +762,7 @@ apfs_vnop_inactive(struct vnop_inactive_args *ap)
 		apfs_lock_exclusive(am);
 		an->an_orphan = false;
 		if (apfs_wtx_of(am) != NULL && apfs_w_reap(apfs_wtx_of(am), an->an_id) == 0) {
+			apfs_wmap_drop(am, an->an_id, 0);
 			apfs_wdirty(am, true);
 		}
 		apfs_unlock_exclusive(am);
