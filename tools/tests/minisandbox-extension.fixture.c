@@ -241,7 +241,12 @@ static void issue_contract(proc_t manager, proc_t app, proc_t other) {
     check(issue_raw(manager, app, "com.apple.app-sandbox.read", "/missing", 0x30000, 0, output) == ENOENT);
     check(issue_raw(manager, app, "com.apple.app-sandbox.read", "/files/document", 0, 0, output) == ENOTSUP);
     check(issue_raw(manager, app, "com.apple.app-sandbox.read", "/files/document", 0x10000, 0, output) == ENOTSUP);
-    check(issue_raw(manager, app, "com.apple.app-sandbox.read", "/files/document", 0x30000, 1, output) == ENOTSUP);
+    check(issue_raw(manager, app, "com.apple.app-sandbox.read", "/files/document", 0x30000, 2, output) == ENOTSUP);
+    check(issue_raw(manager, app, "com.apple.app-sandbox.mach", "", 0x30000, 1, output) == EINVAL);
+    check(issue_raw(manager, app, "com.apple.app-sandbox.mach", "com.apple.posterboard.service", 0x30000, 1, output) == 0);
+    int64_t mach_handle = consume_native(app, output, 0);
+    check(mach_handle > 0 && release_raw(app, mach_handle, 0, NULL) == 0);
+    clean();
     check(issue_raw(manager, app, "com.apple.app-sandbox.read", "/files/document", 0x30008, 0, output) == ENOTSUP);
     check(issue_raw(manager, app, "com.apple.app-sandbox.read", "/files/document", 0x30080, 0, output) == ENOTSUP);
     /* Seatbelt's modifiers (CANONICAL, NO_REPORT, NOFOLLOW here) are taken; NOFOLLOW reaches the lookup */
@@ -451,7 +456,12 @@ static void untargeted_contract(proc_t tccd, proc_t app, proc_t child) {
     check(issue_untargeted_raw(tccd, class_name, 0, "/missing", 0, 0, 0, output) == ENOENT);
     check(issue_untargeted_raw(tccd, class_name, 0, "relative", 0, 0, 0, output) == EINVAL);
     check(issue_untargeted_raw(tccd, class_name, 0, NULL, 0, 0, 0, output) == ENOTSUP);
-    check(issue_untargeted_raw(tccd, class_name, 1, "/files/document", 0, 0, 0, output) == ENOTSUP);
+    check(issue_untargeted_raw(tccd, class_name, 2, "/files/document", 0, 0, 0, output) == ENOTSUP);
+    check(issue_untargeted_raw(tccd, class_name, 1, "", 0, 0, 0, output) == EINVAL);
+    check(issue_untargeted_raw(tccd, class_name, 1, "com.apple.posterboard.service", 0, 0, 0, output) == 0);
+    check(!minisandbox_extensions && !allocations);
+    a = consume_native(app, output, 0);
+    check(a > 0 && release_raw(app, a, 0, NULL) == 0 && !allocations);
     check(issue_untargeted_raw(tccd, class_name, 3, "/files/document", 0, 0, 0, output) == ENOTSUP);
     unsigned allowed = tccd->allowed; tccd->allowed = 0;
     check(issue_untargeted_raw(tccd, class_name, 0, "/files/document", 0, 0, 0, output) == EACCES);

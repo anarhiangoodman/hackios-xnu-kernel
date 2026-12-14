@@ -297,13 +297,126 @@ miniamfi_blob_entitlements_init(struct cs_blob *cs_blob)
 	if (dict == NULL) {
 		return;
 	}
-	OSData *xml_data = OSData::withBytes(xml_start, (unsigned int)xml_len);
+	bool poster_augmented = false;
+	bool poster_appended = false;
+	const OSBoolean *poster_host = OSDynamicCast(OSBoolean, dict->getObject("com.apple.runningboard.posterkit.host"));
+	bool is_poster_host = (poster_host != NULL && poster_host->isTrue());
+	if (!is_poster_host) {
+		OSCollectionIterator *sb_it = OSCollectionIterator::withCollection(dict);
+		if (sb_it != NULL) {
+			const OSSymbol *sym;
+			while ((sym = OSDynamicCast(OSSymbol, sb_it->getNextObject())) != NULL) {
+				const char *k = sym->getCStringNoCopy();
+				if (k != NULL && strncmp(k, "com.apple.springboard.", 22) == 0) {
+					is_poster_host = true;
+					break;
+				}
+			}
+			sb_it->release();
+		}
+	}
+	if (is_poster_host) {
+		OSObject *existing = dict->getObject("com.apple.extensionkit.host.extension-point-identifiers");
+		if (existing == NULL) {
+			OSString *prov = OSString::withCString("com.apple.posterkit.provider");
+			if (prov != NULL) {
+				OSArray *arr = OSArray::withObjects((const OSObject **)&prov, 1, 1);
+				if (arr != NULL) {
+					if (dict->setObject("com.apple.extensionkit.host.extension-point-identifiers", arr)) {
+						poster_augmented = true;
+					}
+					arr->release();
+				}
+				prov->release();
+			}
+		} else if (OSArray *existing_arr = OSDynamicCast(OSArray, existing)) {
+			bool found = false;
+			for (unsigned int i = 0; i < existing_arr->getCount(); i++) {
+				const OSString *s = OSDynamicCast(OSString, existing_arr->getObject(i));
+				if (s != NULL && s->getCStringNoCopy() != NULL &&
+				    strcmp(s->getCStringNoCopy(), "com.apple.posterkit.provider") == 0) {
+					found = true;
+					break;
+				}
+			}
+			if (!found) {
+				OSString *prov = OSString::withCString("com.apple.posterkit.provider");
+				if (prov != NULL) {
+					if (existing_arr->setObject(prov)) {
+						poster_augmented = true;
+						poster_appended = true;
+					}
+					prov->release();
+				}
+			}
+		}
+	}
+	OSData *xml_data = NULL;
+	if (poster_augmented) {
+		size_t text_len = xml_len - sizeof(CS_GenericBlob);
+		const char *xml_bytes = ((const CS_GenericBlob *)xml_start)->data;
+		const char *ins_pos = NULL;
+		const char *ins_str = NULL;
+		size_t ins_len = 0;
+		if (poster_appended) {
+			static const char key_tag[] = "<key>com.apple.extensionkit.host.extension-point-identifiers</key>";
+			static const char arr_tag[] = "<array>";
+			static const char ins_elem[] = "<string>com.apple.posterkit.provider</string>";
+			for (size_t i = 0; i + sizeof(key_tag) - 1 < text_len; i++) {
+				if (memcmp(xml_bytes + i, key_tag, sizeof(key_tag) - 1) == 0) {
+					for (size_t j = i + sizeof(key_tag) - 1; j + sizeof(arr_tag) - 1 < text_len; j++) {
+						if (memcmp(xml_bytes + j, arr_tag, sizeof(arr_tag) - 1) == 0) {
+							ins_pos = xml_bytes + j + sizeof(arr_tag) - 1;
+							ins_str = ins_elem;
+							ins_len = sizeof(ins_elem) - 1;
+							break;
+						}
+					}
+					break;
+				}
+			}
+		} else {
+			static const char insert_xml[] =
+			    "<key>com.apple.extensionkit.host.extension-point-identifiers</key>"
+			    "<array><string>com.apple.posterkit.provider</string></array>";
+			for (size_t i = text_len; i >= 7; i--) {
+				if (memcmp(xml_bytes + i - 7, "</dict>", 7) == 0) {
+					ins_pos = xml_bytes + i - 7;
+					ins_str = insert_xml;
+					ins_len = sizeof(insert_xml) - 1;
+					break;
+				}
+			}
+		}
+		if (ins_pos != NULL) {
+			size_t prefix_len = (size_t)(ins_pos - xml_bytes);
+			size_t suffix_len = text_len - prefix_len;
+			size_t new_len = sizeof(CS_GenericBlob) + prefix_len + ins_len + suffix_len;
+			xml_data = OSData::withCapacity((unsigned int)new_len);
+			if (xml_data != NULL) {
+				CS_GenericBlob hdr;
+				hdr.magic = ((const CS_GenericBlob *)xml_start)->magic;
+				hdr.length = OSSwapHostToBigInt32((uint32_t)new_len);
+				if (!xml_data->appendBytes(&hdr, sizeof(hdr)) ||
+				    !xml_data->appendBytes(xml_bytes, (unsigned int)prefix_len) ||
+				    !xml_data->appendBytes(ins_str, (unsigned int)ins_len) ||
+				    !xml_data->appendBytes(ins_pos, (unsigned int)suffix_len)) {
+					xml_data->release();
+					xml_data = NULL;
+				}
+			}
+		}
+	}
+	if (xml_data == NULL) {
+		xml_data = OSData::withBytes(xml_start, (unsigned int)xml_len);
+	}
 	if (xml_data == NULL) {
 		dict->release();
 		return;
 	}
 	OSData *der_data = NULL;
-	if (csblob_get_der_entitlements(cs_blob, &der_start, &der_len) != 0 ||
+	if (poster_augmented ||
+	    csblob_get_der_entitlements(cs_blob, &der_start, &der_len) != 0 ||
 	    der_start == NULL || der_len == 0) {
 		der_data = encode_der_entitlements_blob(dict);
 	}
