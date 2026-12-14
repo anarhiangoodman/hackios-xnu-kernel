@@ -1175,7 +1175,9 @@ battery_thread(__unused void *parameter, __unused wait_result_t result)
 	printf("battery: BQ27Z561 on GPIO52/53, address %#x; reading standard commands\n", GAUGE_ADDRESS);
 	pins = ml_io_map(0x0f134000UL, 0x2000);
 	dwc3_dev = ml_io_map(0x0a60c000UL, 0x1000);
+#ifndef SONGYUAN_PORT
 	spmi_probe();
+#endif
 	if (pins) {
 		bool woken = false;
 
@@ -1198,6 +1200,14 @@ annibale_battery_init(void)
 {
 	uint32_t enabled = 0;
 	thread_t thread;
+#ifdef SONGYUAN_PORT
+	if (!AnnibaleSMCStart()) { printf("battery: the AppleSMC stub failed to register\n"); }
+	if (!AnnibaleBatteryStart()) { printf("battery: the power source service failed to register\n"); }
+	if (!PE_parse_boot_argn("battery", &enabled, sizeof(enabled)) || !enabled) { return; }
+	battery_trace_boot();
+	if (kernel_thread_start(battery_thread, NULL, &thread) == KERN_SUCCESS) { thread_deallocate(thread); }
+	return;
+#endif
 	DTEntry entry;
 	const void *property;
 	unsigned size;

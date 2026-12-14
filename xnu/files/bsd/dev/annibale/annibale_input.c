@@ -422,10 +422,12 @@ annibale_input_init(void)
 		printf("annibale-touch: cannot create the device\n");
 	}
 #ifdef SONGYUAN_PORT
+    annibale_cpufreq_init();
+    extern void annibale_battery_init(void); annibale_battery_init();
     annibale_ufs_init();
     extern void songyuan_touch_init(void);songyuan_touch_init();
     extern void songyuan_buttons_init(void);songyuan_buttons_init();
-    printf("songyuan: storage mailbox enabled; board input pending FocalTech transport\n");
+    printf("songyuan: cpufreq/battery/storage/input hooks initialized\n");
     return;
 #endif
 	exit_call = thread_call_allocate(exit_hold_elapsed, NULL);

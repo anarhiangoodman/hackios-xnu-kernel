@@ -359,7 +359,8 @@ static void
 flip_start(uint64_t fb, uint8_t * fbBase, uint32_t bytes, uint32_t rows)
 {
 #ifdef SONGYUAN_PORT
-    return; /* inherited GOP only until SM8850 DPU/DSI is mapped */
+    dcs_start();
+    return; /* songyuan scanout handles SM8850 DPU; DCS drives DSI0 panel brightness */
 #endif
 	uint64_t b;
 

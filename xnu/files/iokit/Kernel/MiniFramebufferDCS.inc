@@ -98,8 +98,13 @@ void annibale_tl(const char * format, ...) __printflike(1, 2);
 #define DSI_390_FIFO_CLEAR      0x2u
 #define DSI_INTF_FRAME_COUNT    0xac
 
+#ifdef SONGYUAN_PORT
+#define DCS_PANEL_MIN           7u              /* qcom,mdss-dsi-bl-min-level (songyuan) */
+#define DCS_PANEL_MAX           0x1e78u         /* mi,mdss-fac-brightness-max-level (songyuan) */
+#else
 #define DCS_PANEL_MIN           5u              /* qcom,mdss-dsi-bl-min-level */
 #define DCS_PANEL_MAX           0x1a5eu         /* mi,mdss-fac-brightness-max-level: above it taken as high brightness */
+#endif
 #define DCS_TEST_LEVEL          0x35au          /* qcom,mdss-brightness-init-level */
 #define DCS_TEST_OTHER          0x200u
 #define DCS_PERIOD_US           8333u           /* one refresh at 120 Hz (qcom,mdss-dsi-panel-framerate) */
@@ -188,7 +193,7 @@ dcs_frames(void)
 #ifdef SONGYUAN_PORT
 	static vm_offset_t syIntf1;
 	if (!syIntf1) {
-		syIntf1 = ml_io_map(0x09800000ULL + 0x18e000u, 0x1000u);
+		syIntf1 = ml_io_map(0x09800000ULL + 0x18f000u, 0x1000u);
 	}
 	return syIntf1 ? *(volatile uint32_t *)(syIntf1 + DSI_INTF_FRAME_COUNT) : 0;
 #else
@@ -403,8 +408,8 @@ dcs_look(void)
 	IOLog("MiniIOMobileFramebuffer: dcs: int %08x timeout %08x ack %08x rdbk ctrl %08x data0 %08x datatype0 %08x; intf1 "
 	    "frames +%u in 100 ms\n", dcs_rd(DSI_INT_CTRL), dcs_rd(DSI_TIMEOUT_STATUS), dcs_rd(DSI_ACK_ERR_STATUS),
 	    dcs_rd(DSI_RDBK_DATA_CTRL), dcs_rd(DSI_RDBK_DATA0), dcs_rd(DSI_RDBK_DATATYPE0), frames);
-	if (version >> 16 != 0x2009) {
-		return "DSI0 is not version 2.9";
+	if (version >> 16 != 0x2009 && version >> 16 != 0x200a) {
+		return "DSI0 is not version 2.9 or 2.10";
 	}
 	if ((ctrl & DSI_CTRL_ON) != DSI_CTRL_ON) {
 		return "DSI0 is not on in command mode";
@@ -459,7 +464,7 @@ dcs_test(void)
 	dcs.state = gDcs >= 4 ? DCS_READY : DCS_OFF;
 	if (gDcs >= 4) {
 		uint32_t saved_v = DCS_PANEL_MAX;
-		if (!annibale_backlight_load(&saved_v, NULL) || saved_v < 5 || saved_v > DCS_PANEL_MAX) {
+		if (!annibale_backlight_load(&saved_v, NULL) || saved_v < DCS_PANEL_MIN || saved_v > DCS_PANEL_MAX) {
 			saved_v = DCS_PANEL_MAX;
 		}
 		dcs_write(saved_v, true);

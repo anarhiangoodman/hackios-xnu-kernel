@@ -49,9 +49,10 @@ extern bool disable_kprintf_output;
 extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
 
 #ifdef SONGYUAN_PORT
-#define SCMI_SHMEM_PHYS         0x1d838000UL
-#define SCMI_SHMEM_SIZE         0x200U
-#define SCMI_DOORBELL_PHYS      0x18830000UL
+/* SM8850 stock DTB: /soc/qcom,pdp-scmi (protocol@13), shmem tx=0xa6 (@81f08100, 0x80), mbox pdp0@19980000 ch 0. */
+#define SCMI_SHMEM_PHYS         0x81f08100UL
+#define SCMI_SHMEM_SIZE         0x80U
+#define SCMI_DOORBELL_PHYS      0x19980000UL
 #define SCMI_DOORBELL_SIZE      0x300UL
 #else
 #define SCMI_SHMEM_PHYS         0x17b4e000UL
