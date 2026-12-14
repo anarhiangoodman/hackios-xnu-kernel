@@ -59,7 +59,7 @@ uint32_t annibale_gpu_last_for(int32_t slot) { return slot<=0?hakios_gen8_last()
 uint32_t annibale_gpu_depth_target(int32_t slot,uint32_t depth) {
  uint32_t last=annibale_gpu_last_for(slot); return depth && last>=depth?last-depth+1:0;
 }
-void annibale_gpu_speed(uint32_t *mhz,uint32_t *changes) { *mhz=hakios_gen8_core_mhz(); *changes=0; }
+void annibale_gpu_speed(uint32_t *mhz,uint32_t *changes) { *mhz=hakios_gen8_core_mhz(); *changes=gen8_dcvs_changes; }
 void annibale_gpu_speed_idle(void) { }
 void annibale_gpu_worked(uint64_t *us,uint32_t *submissions,uint32_t by[7]) {
  if (annibale_gpu_ready()) hakios_gen8_worked(us,submissions,by);

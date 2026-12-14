@@ -692,6 +692,19 @@ IOMobileFramebuffer::present(const uint8_t * swap)
 	}
 	fSwapsWaiting++;
 	IOLockWakeup(fSwapLock, fSwap, true);
+	if (gSongyuanScanout) {
+		/*
+		 * CoreAnimation double-buffers (2 surfaces). Wait until presenter() has
+		 * latched this swap onto the DPU and retired the previous on-screen surface
+		 * so backboardd never overwrites the surface currently being scanned out.
+		 */
+		while (fSwapsWaiting > 0) {
+			if (IOLockSleepDeadline(fSwapLock, &fSwapsWaiting, deadline, THREAD_UNINT) == THREAD_TIMED_OUT &&
+			    fSwapsWaiting > 0) {
+				break;
+			}
+		}
+	}
 	IOLockUnlock(fSwapLock);
 }
 

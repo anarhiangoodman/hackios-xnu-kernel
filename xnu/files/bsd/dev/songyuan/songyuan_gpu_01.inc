@@ -412,6 +412,7 @@ static LCK_GRP_DECLARE(gen8_hfi_grp, "gen8_hfi");
 static LCK_MTX_DECLARE(gen8_hfi_lock, &gen8_hfi_grp);
 static int gen8_dcvs_chan;
 static uint32_t gen8_dcvs_kick;
+static uint32_t gen8_dcvs_changes;
 static volatile uint32_t gen8_dcvs_stop;
 static volatile uint32_t gen8_dcvs_running;
 static uint64_t gen8_last_submit_abs;

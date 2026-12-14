@@ -1124,6 +1124,7 @@ gen8_dcvs_thread(void *arg, wait_result_t result)
 				hold = want > cur ? 1u : 0u;
 				cur = want;
 				gen8_cur_perf = cur;
+				gen8_dcvs_changes++;
 			}
 			down = 0;
 		}
