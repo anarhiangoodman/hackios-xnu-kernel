@@ -33,6 +33,23 @@ static uint32_t syDpuRead(uint32_t offset)
     if (!syDpu || offset > SY_DPU_BYTES - 4 || (offset & 3)) return 0;
     return *(volatile uint32_t *)(syDpu + offset);
 }
+#ifdef SONGYUAN_PORT
+static void
+songyuanDsiSnapshot(void)
+{
+    // The inherited primary panel uses DSI0. DSI1 can be clock-gated.
+    vm_offset_t base = ml_io_map(0x09ac0000, DCS_DSI_SIZE);
+    if (!base) {
+        IOLog("songyuan DSI0: mapping failed\n");
+        return;
+    }
+    volatile const uint32_t *regs = (volatile const uint32_t *)base;
+    IOLog("songyuan DSI0: read-only hw=%08x ctrl=%08x status=%08x trigger=%08x\n",
+        regs[DSI_HW_VERSION / 4], regs[DSI_CTRL / 4],
+        regs[DSI_STATUS / 4], regs[DSI_TRIG_CTRL / 4]);
+}
+#endif
+
 static uint32_t syDisplayRead(uint32_t offset)
 {
     if (!syDisplaySmmu || offset > 0x100000u - 4 || (offset & 3)) return 0;

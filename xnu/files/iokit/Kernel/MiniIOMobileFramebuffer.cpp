@@ -531,6 +531,11 @@ IOMobileFramebuffer::start(IOService * provider)
 	fPanelHeight = vinfo.v_height;
 	fRowBytes = vinfo.v_rowbytes;
 	songyuanDpuProbe(vinfo.v_physaddr, fRowBytes, fPanelHeight, gSongyuanScanout != 0);
+#ifdef SONGYUAN_PORT
+    if (gSongyuanDPUProbe && syDpuVersion == 0xd0000000u && syDpuFrames > 0) {
+        songyuanDsiSnapshot();
+    }
+#endif
 	flip_start(vinfo.v_physaddr, fBase, fRowBytes * fPanelHeight, fPanelHeight);
 	fWidth = gFBWidth ? gFBWidth : fPanelWidth;
 	fHeight = gFBHeight ? gFBHeight : fPanelHeight;
