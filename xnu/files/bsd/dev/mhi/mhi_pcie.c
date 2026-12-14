@@ -144,7 +144,11 @@ wr(vm_offset_t address, uint32_t value)
 #define DM_CORE_PHYS              0x40000000UL      /* "dm_core" 0xf1d, "elbi" 0xa8, "iatu" at +0x1000 for 0x1000 */
 #define DM_CORE_SIZE              0x002000UL        /* one mapping covers all three */
 #define IATU_OFF                  0x00001000UL
+#ifdef SONGYUAN_PORT
+#define CONF_PHYS                 0x41000000UL      /* SM8850 /soc/pcie@1c00000 conf window */
+#else
 #define CONF_PHYS                 0x40100000UL      /* "conf": the window config accesses go through */
+#endif
 #define CONF_SIZE                 0x0001000UL       /* the vendor's remapped window is 4 KiB (pci-msm.c 3619) */
 #define PCIE_SM_PHYS              0x01d07000UL      /* "pcie_sm", 0x7000 */
 #define PCIE_SM_SIZE              0x0007000UL
@@ -219,9 +223,14 @@ static const struct { uint32_t offset; const char *name; } pcie0_clocks[] = {
 #define IATU_TYPE_CFG1            0x05              /* type 1 config, across a bridge (line 185) */
 #define BDF(bus, devfn)           ((uint32_t)(bus) << 24 | (uint32_t)(devfn) << 16)     /* pci-msm.c 307 */
 
-/* the endpoint the device tree expects (wlan_kiwi, line 1005: supported-ids <0x1107>) */
+/* the endpoint the device tree expects */
 #define WCN_VENDOR                0x17cb
+#ifdef SONGYUAN_PORT
+/* SM8850 songyuan live Android: 0000:01:00.0 is 17cb:110e rev 0x01 (peach_v2 / cnss_pci0). */
+#define WCN7850_DEVICE            0x110e
+#else
 #define WCN7850_DEVICE            0x1107
+#endif
 
 /* the card's register block (Linux 6.6 drivers/bus/mhi/common.h 17-27, 111-114) */
 #define MHI_REGLEN                0x00
@@ -1034,7 +1043,11 @@ mhi_pcie_radio_registers(uint64_t *pa, uint64_t *size)
 const uint8_t *
 mhi_pcie_radio_file(const char *name, uint64_t *size)
 {
+#ifdef SONGYUAN_PORT
+	static char board[32] = "bd_songyuan.elf";
+#else
 	static char board[32] = "bdwlan.elf";
+#endif
 	const char *last = strrchr(name, '/'), *file = NULL;
 	uint32_t firmware = 0;
 	int disk = 0;

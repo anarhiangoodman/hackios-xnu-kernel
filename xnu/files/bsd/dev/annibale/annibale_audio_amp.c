@@ -31,14 +31,28 @@ extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 
 #define PIN_SDA                 64u
 #define PIN_SCL                 65u
+#ifdef SONGYUAN_PORT
+/* SM8850 songyuan live FDT: QUP3 SE0 (GPIO64/65), tfa98xx@34 (rst=54, irq=47), tfa98xx@35 (rst=10, irq=11), tfa98xx@36 (rst=166, irq=167). */
+#define PIN_IRQ_TOP             11u
+#define PIN_SPK_SW              67u
+#define PIN_IRQ_BOT             47u
+#define PIN_RST_BOT             54u
+#define PIN_RST_TOP             10u
+
+#define TFA_ADDR_TOP            0x35u
+#define TFA_ADDR_BOT            0x34u
+#define SIA_ADDR_TOP            0x6cu
+#define SIA_ADDR_BOT            0x6eu
+
+/* Factory calibrated DC impedance from /mnt/vendor/persist/audio/tfa_calr.txt (mOhm). */
+#define TFA_CAL_TOP_MOHM        5885u
+#define TFA_CAL_BOT_MOHM        6077u
+#else
 #define PIN_IRQ_TOP             66u
 #define PIN_SPK_SW              67u
 #define PIN_IRQ_BOT             84u
 #define PIN_RST_BOT             107u
 #define PIN_RST_TOP             108u
-
-#define GPIO_CFG(p)             (tlmm_base + 0x1000UL * (p))
-#define GPIO_IO(p)              (tlmm_base + 0x1000UL * (p) + 4UL)
 
 /* Known I2C 7-bit slave addresses */
 #define TFA_ADDR_TOP            0x36u
@@ -49,6 +63,10 @@ extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 /* Factory calibrated DC impedance from persist/audio/tfa_calr.txt (in mOhm) */
 #define TFA_CAL_TOP_MOHM        5885u
 #define TFA_CAL_BOT_MOHM        5827u
+#endif
+
+#define GPIO_CFG(p)             (tlmm_base + 0x1000UL * (p))
+#define GPIO_IO(p)              (tlmm_base + 0x1000UL * (p) + 4UL)
 
 /* TFA9865 / TFA9866 (tfa_family = 2) registers & bitfields (bf = (reg<<8) | (pos<<4) | (width-1)) */
 #define TFA6X_REG_SYS_CONTROL0  0x00u

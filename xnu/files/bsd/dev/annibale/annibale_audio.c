@@ -383,9 +383,19 @@ annibale_audio_init(void)
 {
 #ifdef SONGYUAN_PORT
     extern void hakios_gen8_init(void);
+    extern void annibale_adsp_init(void);
+    extern void annibale_audio_reach_init(void);
+    int sy_major = cdevsw_add(-1, &audio_cdevsw);
+    if (sy_major >= 0) {
+        (void)devfs_make_node(makedev(sy_major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "annibale-audio");
+    }
+    report_call = thread_call_allocate(audio_report, NULL);
     hakios_gen8_init();
+    annibale_adsp_init();
+    annibale_audio_reach_init();
+    mhi_pcie_init();
     annibale_outbox_init();
-    printf("songyuan: K90 audio/PMIC/radio/GPU initializers excluded\n");
+    printf("songyuan: gen8/adsp/audio_reach/pcie/outbox hooks initialized\n");
     return;
 #endif
 	annibale_reboot_probe();

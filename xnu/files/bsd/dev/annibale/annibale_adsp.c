@@ -1141,14 +1141,23 @@ static void annibale_adsp_boot_thread(void *arg __unused, wait_result_t w __unus
 		(void)glink_init_queues(false);
 		adsp_hw_up = true;
 	} else {
+#ifdef SONGYUAN_PORT
+		uint32_t try_boot = 0;
+#else
 		uint32_t try_boot = 1;
+#endif
 		PE_parse_boot_argn("annibale_adsp", &try_boot, sizeof(try_boot));
 		if (try_boot != 0) {
+#ifndef SONGYUAN_PORT
 			/* Let Adreno 830 GPU finish TrustZone SCM zap authentication first so PAS SMC calls do not contend. */
 			extern bool adreno8_init_done;
 			for (unsigned wait = 0; wait < 120 && !adreno8_init_done; wait++) {
 				sleep_ms(100);
 			}
+#else
+			/* Allow hakios_gen8_init() to complete GPU zap authentication first. */
+			sleep_ms(2000);
+#endif
 			uint64_t probe_sz = 0;
 			for (unsigned wait = 0; wait < 50 &&
 			    !annibale_ufs_fat16_fw_read("adsp_dtb.mdt", &probe_sz, NULL, 0); wait++) {
