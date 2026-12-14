@@ -43,8 +43,13 @@
  * (inferred). The two are mapped onto each other linearly. Both start at their maximum, as the picture
  * does: not darkened.
  */
+#ifdef SONGYUAN_PORT
+#define kBLValueMin             7u
+#define kBLValueMax             0x1e78u
+#else
 #define kBLValueMin             5u
 #define kBLValueMax             0x1a5eu
+#endif
 #define kBLMilliNitsMin         5000u
 #define kBLMilliNitsMax         400000u
 #define kBLLevelFull            1024u

@@ -48,10 +48,17 @@ extern bool disable_serial_output;
 extern bool disable_kprintf_output;
 extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
 
+#ifdef SONGYUAN_PORT
+#define SCMI_SHMEM_PHYS         0x1d838000UL
+#define SCMI_SHMEM_SIZE         0x200U
+#define SCMI_DOORBELL_PHYS      0x18830000UL
+#define SCMI_DOORBELL_SIZE      0x300UL
+#else
 #define SCMI_SHMEM_PHYS         0x17b4e000UL
 #define SCMI_SHMEM_SIZE         0x200U
 #define SCMI_DOORBELL_PHYS      0x17830000UL
 #define SCMI_DOORBELL_SIZE      0x300UL
+#endif
 #define SCMI_DOORBELL           (0x100 + 4)     /* channel 0 */
 #define SHMEM_STATUS            0x04            /* bit 0: free (the platform is done with it), bit 1: error */
 #define SHMEM_FLAGS             0x10            /* bit 0: an interrupt when done; we poll */
@@ -100,9 +107,15 @@ static const struct {
 	vm_offset_t phys;
 	uint32_t first, last;   /* sensors (stock thermal-zones: cpu-0-*, cpuss-0-*; cpu-1-*, cpuss-1-*; gpuss-*) */
 } tsens_groups[] = {
+#ifdef SONGYUAN_PORT
+	{ "cluster 0", 0x0c22a000, 0, 11 },
+	{ "cluster 1", 0x0c22c000, 0, 3 },
+	{ "GPU", 0x0c22e000, 0, 11 },
+#else
 	{ "cluster 0", 0x0c228000, 1, 14 },
 	{ "cluster 1", 0x0c229000, 1, 6 },
 	{ "GPU", 0x0c22a000, 1, 8 },
+#endif
 };
 #define TSENS_GROUPS            (sizeof(tsens_groups) / sizeof(tsens_groups[0]))
 #define TSENS_GPU               2

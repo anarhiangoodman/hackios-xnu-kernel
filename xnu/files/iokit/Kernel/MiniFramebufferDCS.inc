@@ -52,7 +52,11 @@ extern uint32_t annibale_bl_trace;
 void annibale_tl(const char * format, ...) __printflike(1, 2);
 }
 
+#ifdef SONGYUAN_PORT
+#define DCS_DSI0_PHYS           0x09ac0000UL
+#else
 #define DCS_DSI0_PHYS           0x0ae94000UL
+#endif
 #define DCS_DSI_SIZE            0x1000UL
 
 #define DSI_HW_VERSION          0x000
@@ -181,7 +185,15 @@ dcs_problem(const struct dcs_regs * b, const struct dcs_regs * a)
 static uint32_t
 dcs_frames(void)
 {
+#ifdef SONGYUAN_PORT
+	static vm_offset_t syIntf1;
+	if (!syIntf1) {
+		syIntf1 = ml_io_map(0x09800000ULL + 0x18e000u, 0x1000u);
+	}
+	return syIntf1 ? *(volatile uint32_t *)(syIntf1 + DSI_INTF_FRAME_COUNT) : 0;
+#else
 	return flip_rd(FLIP_INTF(1) + DSI_INTF_FRAME_COUNT);
+#endif
 }
 
 /*
