@@ -15,7 +15,12 @@ extern vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
 
 #define CMD_DB_PHYS         0x81c60000UL
 #define CMD_DB_SIZE         0x00020000UL
+#ifdef SONGYUAN_PORT
+/* SM8850 stock FDT: /soc/rsc@18900000 DRV 2 (0x18920000, size 0x10000). */
+#define RSC_PHYS            0x18920000UL
+#else
 #define RSC_PHYS            0x16520000UL
+#endif
 #define RSC_SIZE            0x00010000UL
 #define RSC_TCS_BASE        0x0d00u
 #define RSC_IRQ_ENABLE      (RSC_TCS_BASE + 0x00u)

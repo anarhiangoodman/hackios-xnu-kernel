@@ -81,6 +81,21 @@ LCK_MTX_DECLARE(annibale_smem_alloc_lock, &annibale_ipc_lock_group);
 #define QMP_OUR_BOX               0x38u
 #define QMP_UP                    0x0000ffffu
 #define QMP_MESSAGE               64u
+#ifdef SONGYUAN_PORT
+/* SM8850 stock FDT: /soc/qcom,ipcc@1106000, q6_adsp_dtb_region@a1380000, adspslpi_region@a1400000. */
+#define IPCC_PHYS                 0x01106000UL
+#define IPCC_SIZE                 0x00001000UL
+#define IPCC_SEND                 0x0cu
+#define IPCC_CLIENT_AOP           0u
+#define IPCC_CLIENT_LPASS         3u
+#define IPCC_SIGNAL_GLINK         0u
+#define IPCC_SIGNAL_SMP2P         2u
+#define ADSP_DTB_MEMORY           0xa1380000u
+#define ADSP_DTB_MEMORY_SIZE      0x00080000u
+#define PAS_ADSP_DTB              0x24u
+#define ADSP_MEMORY               0xa1400000u
+#define ADSP_MEMORY_SIZE          0x05580000u
+#else
 #define IPCC_PHYS                 0x00406000UL
 #define IPCC_SIZE                 0x00001000UL
 #define IPCC_SEND                 0x0cu
@@ -93,6 +108,7 @@ LCK_MTX_DECLARE(annibale_smem_alloc_lock, &annibale_ipc_lock_group);
 #define PAS_ADSP_DTB              0x24u
 #define ADSP_MEMORY               0x9ee00000u
 #define ADSP_MEMORY_SIZE          0x04580000u
+#endif
 #define PAS_ADSP                  1u
 #define SCM_PAS_INIT_IMAGE        0x42000201UL
 #define SCM_PAS_MEM_SETUP         0x42000202UL
