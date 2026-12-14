@@ -774,7 +774,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
         for (unsigned layer = 1; layer < SWAP_LAYERS; layer++)
             eligible = eligible && !swapWord(swap, SWAP_SURFACE(layer));
         uint32_t completed = 0;
-        eligible = eligible && MiniIOSurfacePrepareScanout(surface, 20, &completed) == kIOReturnSuccess;
+        eligible = eligible && MiniIOSurfacePrepareScanout(surface, 50, &completed) == kIOReturnSuccess;
 
         IOLockLock(fLock);
         bool presented = eligible && !flip.ready && !fPowerOffRequested &&
@@ -813,9 +813,9 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
         bool rejected = false;
         for (unsigned layer=0;layer<SWAP_LAYERS;layer++) {
             MiniIOSurface *surface=surfaces[layer];
-            if (surface == NULL || surface->drawn == 0) continue;
+            if (surface == NULL) continue;
             uint32_t completed=0;
-            if (MiniIOSurfacePrepareScanout(surface, 20, &completed) != kIOReturnSuccess) rejected=true;
+            if (MiniIOSurfacePrepareScanout(surface, 50, &completed) != kIOReturnSuccess) rejected=true;
         }
         if (rejected) {
             IOLockLock(fSwapLock);fStatLost++;finishSwapLocked();IOLockUnlock(fSwapLock);
